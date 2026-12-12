@@ -55,7 +55,8 @@ test('/find <query> deletes searching message on match and sends bold-italic car
     assert.equal(action.onMatch, 'delete_and_send');
     assert.equal(action.found, true);
     assert.ok(action.cards && action.cards.length >= 1);
-    assert.match(action.cards[0].html, /^<b><i>.*@belto.*<\/i><\/b>$/s);
+    assert.match(action.cards[0].html, /<code>@belto<\/code>/);
+    assert.match(action.cards[0].html, /<blockquote>.*<\/blockquote>/s);
   }
 });
 
@@ -78,7 +79,7 @@ test('/find <query> edits searching message to "не найдено в пачк�
   }
 });
 
-test('unpaid user is blocked on /find and /check with bold-italic paywall', () => {
+test('unpaid user is blocked on /find and /check with formatted paywall', () => {
   const store = createInitialStore();
   const res = processBotInput(store, {
     telegramId: '100200302',
@@ -91,13 +92,13 @@ test('unpaid user is blocked on /find and /check with bold-italic paywall', () =
   const action = res.actions[0];
   assert.equal(action.type, 'send_message');
   if (action.type === 'send_message') {
-    assert.match(action.html, /^<b><i>.*платный.*<\/i><\/b>$/s);
+    assert.match(action.html, /<b>.*платный.*<\/b>\n<blockquote>.*<\/blockquote>/s);
     assert.ok(action.buttons && action.buttons.length > 0);
   }
   assert.equal(res.store.logs[0].accessType, 'denied');
 });
 
-test('/check validates 5 Latin letters and blocks invalid input like bel1o', () => {
+test('/check validates 5 to 8 Latin letters and blocks invalid input like bel1o', () => {
   const store = createInitialStore();
   const bad = processBotInput(store, {
     telegramId: '100200301',
@@ -107,14 +108,14 @@ test('/check validates 5 Latin letters and blocks invalid input like bel1o', () 
   });
   assert.equal(bad.actions[0].type, 'send_message');
   if (bad.actions[0].type === 'send_message') {
-    assert.match(bad.actions[0].html, /^<b><i>.*5 латинских букв.*<\/i><\/b>$/s);
+    assert.match(bad.actions[0].html, /5–8 латинских букв/);
   }
 
   const good = processBotInput(store, {
     telegramId: '100200301',
     username: 'alex_client',
     firstName: 'Алексей',
-    text: '/check belto',
+    text: '/check aurora',
   });
   assert.equal(good.actions[0].type, 'run_live_check');
 });
@@ -684,14 +685,15 @@ test('smart masks (/filters -io, k*m*t) and doubles pattern propagate to /find a
 
 test('Sniper watchlist (/watch, /watchlist, /unwatch) and CryptoBot callbacks work end-to-end', () => {
   const store = createInitialStore();
+  const baseWatchCount = store.watchlist?.length || 0;
   const wAdd = processBotInput(store, {
     telegramId: '100200301',
     username: 'alex_client',
     firstName: 'Алексей',
     text: '/watch belto',
   });
-  assert.equal(wAdd.store.watchlist?.length, 1);
-  assert.equal(wAdd.store.watchlist?.[0]?.username, 'belto');
+  assert.equal(wAdd.store.watchlist?.length, baseWatchCount + 1);
+  assert.ok(wAdd.store.watchlist?.some((w) => w.username === 'belto'));
   assert.ok(wAdd.actions.some((a) => a.type === 'watch_check_now'));
 
   const wList = processBotInput(wAdd.store, {
@@ -711,7 +713,7 @@ test('Sniper watchlist (/watch, /watchlist, /unwatch) and CryptoBot callbacks wo
     firstName: 'Алексей',
     text: '/unwatch belto',
   });
-  assert.equal(wDel.store.watchlist?.length, 0);
+  assert.equal(wDel.store.watchlist?.length, baseWatchCount);
 
   const buyRes = processBotInput(store, {
     telegramId: '100200302',
@@ -742,3 +744,74 @@ test('Sniper watchlist (/watch, /watchlist, /unwatch) and CryptoBot callbacks wo
   });
   assert.equal(ccheckRes.actions[0].type, 'check_crypto_invoice');
 });
+
+test('plain text and /ask trigger ai_chat_reply, and flt:len:6 persists to /find', () => {
+  const store = createInitialStore();
+  const plainRes = processBotInput(store, {
+    telegramId: '100200302',
+    username: 'guest_user',
+    firstName: 'Марина',
+    text: 'Какая разница между 5 и 6 буквенным юзом?',
+  });
+  assert.equal(plainRes.actions[0].type, 'ai_chat_reply');
+
+  const askRes = processBotInput(store, {
+    telegramId: '100200302',
+    username: 'guest_user',
+    firstName: 'Марина',
+    text: '/ask Объясни что такое CVCVC',
+  });
+  assert.equal(askRes.actions[0].type, 'ai_chat_reply');
+  if (askRes.actions[0].type === 'ai_chat_reply') {
+    assert.equal(askRes.actions[0].userText, 'Объясни что такое CVCVC');
+  }
+
+  const lenRes = processBotInput(store, {
+    telegramId: '100200301',
+    username: 'alex_client',
+    firstName: 'Алексей',
+    callbackData: 'flt:len:6',
+  });
+  const findRes = processBotInput(lenRes.store, {
+    telegramId: '100200301',
+    username: 'alex_client',
+    firstName: 'Алексей',
+    text: '/find',
+  });
+  assert.equal(findRes.actions[0].type, 'run_live_find');
+  if (findRes.actions[0].type === 'run_live_find') {
+    assert.equal(findRes.actions[0].lengthMode, '6');
+  }
+});
+
+test('English Telegram languageCode auto-detects EN UI for /start and paywall', () => {
+  const store = createInitialStore();
+  store.settings.freeTrialSearches = 0;
+
+  const enStart = processBotInput(store, {
+    telegramId: '771122334',
+    username: 'intl_user',
+    firstName: 'John',
+    languageCode: 'en',
+    text: '/start',
+  });
+  const intlUser = enStart.store.users.find((u) => u.telegramId === '771122334');
+  assert.equal(intlUser?.lang, 'en');
+  assert.equal(enStart.actions[0].type, 'send_message');
+  if (enStart.actions[0].type === 'send_message') {
+    assert.match(enStart.actions[0].text, /Gem Hunter — rare & high-value/);
+  }
+
+  const enPaywall = processBotInput(enStart.store, {
+    telegramId: '771122334',
+    username: 'intl_user',
+    firstName: 'John',
+    languageCode: 'en',
+    text: '/find',
+  });
+  assert.equal(enPaywall.actions[0].type, 'send_message');
+  if (enPaywall.actions[0].type === 'send_message') {
+    assert.match(enPaywall.actions[0].text, /Access to pack search requires a subscription/);
+  }
+});
+

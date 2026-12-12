@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Download, Save, Smartphone } from 'lucide-react';
+import { Bot, Check, Cloud, Copy, Download, Save, Smartphone } from 'lucide-react';
 import { updateBotSettings, type TelegramStatus } from '../api';
 import type { BotStoreData } from '../bot/types';
 
@@ -37,12 +37,24 @@ export function TextsAndDeploy({
   const [autoIntervalMinutes, setAutoIntervalMinutes] = useState(
     String(store.settings.autoIntervalMinutes),
   );
+  const [aiChatEnabled, setAiChatEnabled] = useState(
+    store.settings.aiChatEnabled ?? true,
+  );
+  const [aiReplyInGroups, setAiReplyInGroups] = useState(
+    store.settings.aiReplyInGroups ?? true,
+  );
   const [miniAppUrl, setMiniAppUrl] = useState(store.settings.miniAppUrl || '');
   const [texts, setTexts] = useState(store.settings.texts);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [copiedMiniApp, setCopiedMiniApp] = useState(false);
+  const [copiedHealth, setCopiedHealth] = useState(false);
+
+  const healthUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/api/health`
+      : '/api/health';
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,6 +74,8 @@ export function TextsAndDeploy({
         wordsOnly,
         autoEnabled,
         autoIntervalMinutes: Number(autoIntervalMinutes) || 10,
+        aiChatEnabled,
+        aiReplyInGroups,
         miniAppUrl: miniAppUrl.trim(),
         texts,
       });
@@ -104,12 +118,13 @@ export function TextsAndDeploy({
       >
         <div>
           <h2 className="text-base font-semibold text-slate-900">
-            Тексты бота и параметры /find
+            Тексты бота, параметры /find и ИИ-чат
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Каждый текст автоматически оборачивается в{' '}
-            <code className="font-mono text-slate-700">&lt;b&gt;&lt;i&gt;…&lt;/i&gt;&lt;/b&gt;</code>{' '}
-            (жирный курсив)
+            Обычные сообщения оформляются карточками Telegram HTML:{' '}
+            <code className="font-mono text-slate-700">&lt;b&gt;</code>,{' '}
+            <code className="font-mono text-slate-700">&lt;blockquote&gt;</code>,{' '}
+            <code className="font-mono text-slate-700">&lt;code&gt;</code>
           </p>
         </div>
 
@@ -300,7 +315,7 @@ export function TextsAndDeploy({
               onChange={(e) => setWordsOnly(e.target.checked)}
               className="w-4 h-4 rounded border-slate-300 text-blue-700"
             />
-            Только реальные 5-букв слова
+            Только реальные слова (5–8 букв)
           </label>
           <label className="inline-flex items-center gap-2 text-sm text-slate-800 cursor-pointer">
             <input
@@ -311,6 +326,50 @@ export function TextsAndDeploy({
             />
             Фоновый автопоиск (/auto)
           </label>
+        </div>
+
+        {/* AI chat automation card */}
+        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bot className="w-4 h-4 text-blue-700" />
+              <span className="text-xs font-bold text-slate-900">
+                ИИ-автоответчик в чате (Gemini Free)
+              </span>
+            </div>
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+              Без кода и опасных тем
+            </span>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Бот отвечает на обычные вопросы и /ask через бесплатную модель
+            Gemini (нужен бесплатный{' '}
+            <code className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">
+              GEMINI_API_KEY
+            </code>{' '}
+            в Secrets). Запросы про программирование, скрипты, API и
+            опасные/незаконные темы автоматически блокируются фильтром.
+          </p>
+          <div className="flex flex-wrap gap-5 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={aiChatEnabled}
+                onChange={(e) => setAiChatEnabled(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-blue-700"
+              />
+              Отвечать на обычные сообщения ИИ
+            </label>
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={aiReplyInGroups}
+                onChange={(e) => setAiReplyInGroups(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-blue-700"
+              />
+              Отвечать в группах (при упоминании / «?»)
+            </label>
+          </div>
         </div>
 
         <div className="space-y-3 pt-2 border-t border-slate-200">
@@ -531,12 +590,66 @@ export function TextsAndDeploy({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+              <Cloud className="w-4 h-4 text-blue-700" />
+              Бесплатный хостинг 24/7 + Фри ИИ (0 ₽)
+            </h3>
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+              Без оплаты
+            </span>
+          </div>
+          <ol className="text-xs text-slate-600 space-y-1.5 list-decimal list-inside leading-relaxed">
+            <li>
+              <strong>Бесплатный ИИ:</strong> возьмите бесплатный ключ{' '}
+              <code className="font-mono bg-slate-100 px-1 rounded">
+                GEMINI_API_KEY
+              </code>{' '}
+              в Google AI Studio — карта не нужна, используется бесплатный
+              лимит Gemini.
+            </li>
+            <li>
+              <strong>Бесплатный сервер 24/7:</strong> загрузите проект на
+              GitHub и подключите на <strong>Render</strong> (Free Web Service),{' '}
+              <strong>Koyeb</strong> (Free Eco) или <strong>Hugging Face Spaces</strong>{' '}
+              (Node.js, порт <code className="font-mono">3000</code>).
+            </li>
+            <li>
+              <strong>Чтобы сервер не засыпал:</strong> вставьте адрес{' '}
+              <code className="font-mono">/api/health</code> ниже в бесплатный
+              монитор <strong>UptimeRobot</strong> (пинг каждые 5 минут).
+            </li>
+          </ol>
+          <div className="flex items-center gap-2">
+            <code className="flex-1 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700 truncate">
+              {healthUrl}
+            </code>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(healthUrl);
+                setCopiedHealth(true);
+                window.setTimeout(() => setCopiedHealth(false), 1500);
+              }}
+              aria-label="Скопировать URL проверки здоровья"
+              className="p-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50"
+            >
+              {copiedHealth ? (
+                <Check className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
           <h3 className="text-sm font-semibold text-slate-900">
             Автономный запуск на своём сервере
           </h3>
           <p className="text-xs text-slate-600 leading-relaxed">
             Скачайте готовый файл <code className="font-mono">packfind-bot.mjs</code>{' '}
-            со словарём 5-буквенных слов, алгоритмом оценки TON, проверкой
+            со словарём 5–8 буквенных слов, алгоритмом оценки TON, проверкой
             Fragment/t.me, анимацией /find и оплатой в Telegram Stars.
           </p>
           <a

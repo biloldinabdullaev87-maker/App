@@ -1,4 +1,4 @@
-import { WORDS } from './finder/words.ts';
+import { PREMIUM_WORDS, WORDS } from './finder/words.ts';
 import type { BotStoreData } from './types.ts';
 
 export function generateStandaloneBotScript(store: BotStoreData): string {
@@ -10,7 +10,7 @@ export function generateStandaloneBotScript(store: BotStoreData): string {
     saved: store.saved,
   };
 
-  return `// Автономный платный Telegram-бот «Five Letter Gem Hunter» (${store.settings.botName})
+  return `// Автономный платный Telegram-бот «Gem Hunter 5–8 букв» (${store.settings.botName})
 // Запуск: TELEGRAM_BOT_TOKEN=ваш_токен node packfind-bot.mjs
 // Требуется Node.js 18+ (без сторонних зависимостей)
 
@@ -25,7 +25,7 @@ if (!TOKEN) {
 
 const API = \`https://api.telegram.org/bot\${TOKEN}\`;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
-const WORDS = ${JSON.stringify(WORDS)};
+const WORDS = ${JSON.stringify([...WORDS, ...PREMIUM_WORDS])};
 const state = ${JSON.stringify(snapshot, null, 2)};
 const users = new Map();
 const checked = new Map();
@@ -35,22 +35,22 @@ const activeSearches = new Set();
 const esc = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const bi = (s) => \`<b><i>\${esc(String(s).trim())}</i></b>\`;
 const norm = (s) => String(s).trim().replace(/^@+/, '').toLowerCase();
-const isValid5 = (s) => /^[a-z]{5}$/.test(s);
+const isValid5 = (s) => /^[a-z]{5,8}$/.test(s);
 
 const VOWELS = 'aeiou';
 const RARE = 'qxzjw';
 const WORD_RANK = new Map(WORDS.map((w, i) => [w, i]));
 const CONS = 'bdfghklmnprstvbdlmnrst';
-const PATTERNS = ['cvcvc', 'cvcvc', 'vcvcv', 'cvccv', 'cvvcv', 'cvcvv'];
+const PATTERNS = ['cvcvc', 'cvcvc', 'vcvcv', 'cvccv', 'cvcvcv', 'cvccvc', 'cvcvccv'];
 
 function estimateTon(u) {
   if (!isValid5(u)) return { ton: 0, isWord: false };
   const rank = WORD_RANK.get(u);
-  if (rank !== undefined) return { ton: Math.round(150 - (110 * rank) / WORDS.length), isWord: true };
+  if (rank !== undefined) return { ton: Math.max(12, Math.round(150 - (110 * rank) / WORDS.length)), isWord: true };
   const distinct = new Set(u).size;
   if (distinct === 1) return { ton: 80, isWord: false };
   const s = [...u].map((ch) => (VOWELS.includes(ch) ? 'v' : 'c')).join('');
-  let ton = s === 'cvcvc' || s === 'vcvcv' ? 14 : ['cvccv', 'cvvcv', 'cvcvv', 'vccvc'].includes(s) ? 11 : /ccc|vvv/.test(s) || !s.includes('v') ? 2 : 7;
+  let ton = s === 'cvcvc' || s === 'vcvcv' || s === 'cvcvcv' ? 14 : ['cvccv', 'cvvcv', 'cvcvv', 'vccvc', 'cvccvc'].includes(s) ? 11 : /ccc|vvv/.test(s) || !s.includes('v') ? 2 : 7;
   ton -= [...u].filter((ch) => RARE.includes(ch)).length * 4;
   if (u === [...u].reverse().join('')) ton += 6;
   if (distinct === 2) ton += 6;
@@ -303,7 +303,7 @@ async function poll() {
   }
 }
 
-console.log('Five Letter Gem Hunter PayBot запущен...');
+console.log('Gem Hunter PayBot запущен...');
 poll();
 `;
 }

@@ -1,4 +1,4 @@
-import type { UsernamePattern } from '../types.ts';
+import type { UsernameLengthMode, UsernamePattern } from '../types.ts';
 import {
   estimateTon,
   isReservedOrLockedUsername,
@@ -20,6 +20,7 @@ export interface FinderCheckResult {
   status: FinderStatus;
   confirmed: boolean;
   note: string;
+  fragmentPriceTon?: number | null;
 }
 
 export interface SearchProgress {
@@ -83,11 +84,16 @@ export async function checkOneCandidate(
     fragmentRes.status === 200 ? await fragmentRes.text() : '',
   );
   if (fragment.onFragment) {
+    const priceSuffix =
+      typeof fragment.priceTon === 'number' && fragment.priceTon > 0
+        ? ` · ${fragment.priceTon} TON`
+        : '';
     return {
       ...base,
       status: 'fragment',
       confirmed: true,
-      note: `Fragment: ${fragment.label}`,
+      note: `Fragment: ${fragment.label}${priceSuffix}`,
+      fragmentPriceTon: fragment.priceTon ?? null,
     };
   }
 
@@ -132,6 +138,7 @@ export async function runGemSearch(opts: {
   minTon: number;
   wordsOnly: boolean;
   pattern?: UsernamePattern;
+  lengthMode?: UsernameLengthMode;
   prefix?: string;
   mask?: string;
   knownUsernames: Set<string>;
@@ -166,6 +173,7 @@ export async function runGemSearch(opts: {
       minTon: opts.minTon,
       wordsOnly: opts.wordsOnly,
       pattern: opts.pattern,
+      lengthMode: opts.lengthMode,
       prefix: opts.prefix,
       mask: opts.mask,
       rand: opts.rand,

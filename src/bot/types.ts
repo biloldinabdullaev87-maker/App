@@ -17,6 +17,7 @@ export interface UsernameCheckRecord {
   confirmed: boolean;
   skipped: boolean;
   note: string;
+  fragmentPriceTon?: number | null;
   checkedAt: string;
 }
 
@@ -59,6 +60,8 @@ export interface AccessKey {
   redeemedBy: string[];
 }
 
+export type BotLang = 'ru' | 'en';
+
 export type UsernamePattern =
   | 'any'
   | 'palindrome'
@@ -66,13 +69,33 @@ export type UsernamePattern =
   | 'rare_free'
   | 'doubles';
 
+export type UsernameLengthMode = 'any' | '5' | '6' | '7_8';
+
 export interface PersonalFilterConfig {
   minTon: number | null;
   wordsOnly: boolean | null;
   pattern: UsernamePattern;
+  lengthMode?: UsernameLengthMode;
   prefix: string;
   mask?: string;
   notifyOnFind: boolean;
+  lang?: BotLang;
+}
+
+export interface FragmentPricePoint {
+  priceTon: number;
+  status: 'fragment' | 'taken' | 'free' | 'locked' | 'unknown';
+  recordedAt: string;
+}
+
+export interface FragmentBidAlert {
+  id: string;
+  username: string;
+  previousPriceTon: number;
+  currentPriceTon: number;
+  dropPercent: number;
+  similarTo?: string | null;
+  recordedAt: string;
 }
 
 export interface WatchlistEntry {
@@ -80,6 +103,9 @@ export interface WatchlistEntry {
   username: string;
   ownerTelegramId: string;
   lastStatus: 'free' | 'taken' | 'fragment' | 'locked' | 'unknown';
+  lastPriceTon?: number | null;
+  minPriceTon?: number | null;
+  priceHistory?: FragmentPricePoint[];
   lastCheckedAt: string | null;
   notifiedAt: string | null;
   createdAt: string;
@@ -99,11 +125,28 @@ export interface CryptoInvoiceRecord {
 
 export type BroadcastAudience = 'all' | 'subscribed' | 'unsubscribed';
 
+export interface UserAchievement {
+  id: string;
+  title: string;
+  description: string;
+  unlocked: boolean;
+  unlockedAt?: string | null;
+}
+
+export interface UserTransaction {
+  id: string;
+  title: string;
+  amount: string;
+  date: string;
+  status: 'success' | 'pending' | 'failed';
+}
+
 export interface BotUser {
   telegramId: string;
   username: string;
   firstName: string;
   role: 'user' | 'admin';
+  lang?: BotLang;
   subscriptionExpiresAt: string | null;
   activePlanName: string | null;
   freeSearchesLeft: number;
@@ -119,6 +162,9 @@ export interface BotUser {
   referralDaysEarned?: number;
   personalFilter?: PersonalFilterConfig;
   renewalReminderSentForExpiry?: string | null;
+  xp?: number;
+  level?: number;
+  achievements?: UserAchievement[];
 }
 
 export interface SearchLog {
@@ -146,6 +192,8 @@ export interface BotSettings {
   paywallEnabled: boolean;
   freeTrialSearches: number;
   autoTrialHours?: number;
+  aiChatEnabled?: boolean;
+  aiReplyInGroups?: boolean;
   simulatedSearchDelayMs: number;
   minTon: number;
   wordsOnly: boolean;
@@ -167,6 +215,8 @@ export interface BotStoreData {
   logs: SearchLog[];
   watchlist?: WatchlistEntry[];
   cryptoInvoices?: CryptoInvoiceRecord[];
+  fragmentPriceHistory?: Record<string, FragmentPricePoint[]>;
+  fragmentAlerts?: FragmentBidAlert[];
 }
 
 export interface BotInlineButton {
@@ -180,6 +230,7 @@ export interface BotIncomingInput {
   telegramId: string;
   username: string;
   firstName: string;
+  languageCode?: string;
   text?: string;
   callbackData?: string;
   adminIds?: string[];
@@ -246,6 +297,7 @@ export type BotAction =
       minTon: number;
       wordsOnly: boolean;
       pattern?: UsernamePattern;
+      lengthMode?: UsernameLengthMode;
       prefix?: string;
       mask?: string;
       missButtons: BotInlineButton[][];
@@ -292,6 +344,11 @@ export type BotAction =
   | {
       type: 'check_crypto_invoice';
       invoiceId: string;
+    }
+  | {
+      type: 'ai_chat_reply';
+      userText: string;
+      username?: string;
     };
 
 export interface BotEngineResult {

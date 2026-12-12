@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Download, Send, RotateCcw, Star } from 'lucide-react';
 import {
   runLiveSimulatorCheck,
   runLiveSimulatorFind,
   sendSimulatorInput,
 } from '../api';
+import { formatRichMessageHtml } from '../bot/formatter';
 import type {
   BotInlineButton,
   BotStoreData,
@@ -23,11 +24,117 @@ interface ChatMessage {
   id: string;
   sender: 'user' | 'bot';
   text: string;
+  html?: string;
   edited?: boolean;
   buttons?: BotInlineButton[][];
   invoiceTariff?: TariffPlan;
   documentFile?: { filename: string; content: string };
   timestamp: string;
+}
+
+function unescapeHtml(str: string): string {
+  return str
+    .replaceAll('&quot;', '"')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&amp;', '&');
+}
+
+function renderInlineTelegramTokens(
+  raw: string,
+  keyPrefix: string,
+  onCodeClick?: (val: string) => void,
+): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const tokenRe = /<(b|i|code)>([\s\S]*?)<\/\1>/gi;
+  let lastIndex = 0;
+  let idx = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRe.exec(raw)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(unescapeHtml(raw.slice(lastIndex, match.index)));
+    }
+    const tag = match[1].toLowerCase();
+    const inner = match[2];
+    const nodeKey = `${keyPrefix}_${idx++}`;
+
+    if (tag === 'b') {
+      nodes.push(
+        <strong key={nodeKey} className="font-bold text-slate-900">
+          {renderInlineTelegramTokens(inner, nodeKey, onCodeClick)}
+        </strong>,
+      );
+    } else if (tag === 'i') {
+      nodes.push(
+        <em key={nodeKey} className="italic text-slate-600">
+          {renderInlineTelegramTokens(inner, nodeKey, onCodeClick)}
+        </em>,
+      );
+    } else if (tag === 'code') {
+      const codeText = unescapeHtml(inner);
+      nodes.push(
+        <button
+          key={nodeKey}
+          type="button"
+          onClick={() => onCodeClick?.(codeText)}
+          title="Нажмите чтобы скопировать или подставить"
+          className="inline px-1.5 py-0.5 mx-0.5 rounded bg-slate-100 hover:bg-blue-50 text-blue-700 font-mono text-[12px] font-semibold border border-slate-200/80 transition-colors cursor-pointer align-baseline"
+        >
+          {codeText}
+        </button>,
+      );
+    }
+    lastIndex = tokenRe.lastIndex;
+  }
+
+  if (lastIndex < raw.length) {
+    nodes.push(unescapeHtml(raw.slice(lastIndex)));
+  }
+  return nodes;
+}
+
+function renderTelegramHtml(
+  html: string,
+  onCodeClick?: (val: string) => void,
+): ReactNode {
+  const parts: ReactNode[] = [];
+  const bqRe = /<blockquote>([\s\S]*?)<\/blockquote>/gi;
+  let lastIndex = 0;
+  let idx = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = bqRe.exec(html)) !== null) {
+    const before = html.slice(lastIndex, match.index).replace(/^\n+|\n+$/g, '');
+    if (before) {
+      parts.push(
+        <div key={`txt_${idx}`} className="whitespace-pre-wrap">
+          {renderInlineTelegramTokens(before, `t_${idx}`, onCodeClick)}
+        </div>,
+      );
+    }
+    const inner = match[1].replace(/^\n+|\n+$/g, '');
+    parts.push(
+      <blockquote
+        key={`bq_${idx}`}
+        className="my-1.5 border-l-2 border-blue-500 bg-slate-50/90 rounded-r-lg px-3 py-2 text-[13px] text-slate-800 whitespace-pre-wrap"
+      >
+        {renderInlineTelegramTokens(inner, `q_${idx}`, onCodeClick)}
+      </blockquote>,
+    );
+    idx += 1;
+    lastIndex = bqRe.lastIndex;
+  }
+
+  const tail = html.slice(lastIndex).replace(/^\n+|\n+$/g, '');
+  if (tail) {
+    parts.push(
+      <div key={`tail_${idx}`} className="whitespace-pre-wrap">
+        {renderInlineTelegramTokens(tail, `tail_${idx}`, onCodeClick)}
+      </div>,
+    );
+  }
+  return <div className="space-y-1">{parts}</div>;
 }
 
 function isUserActive(user: BotUser): boolean {
@@ -52,6 +159,7 @@ export function OverviewAndSimulator({
       id: 'init_1',
       sender: 'bot',
       text: store.settings.texts.welcome,
+      html: formatRichMessageHtml(store.settings.texts.welcome),
       buttons: [
         [
           { text: '🔎 Найти юзы', callbackData: 'cmd:find' },
@@ -135,6 +243,7 @@ export function OverviewAndSimulator({
               id: `b_${Date.now()}_${Math.random()}`,
               sender: 'bot',
               text: action.text,
+              html: action.html,
               buttons: action.buttons,
               timestamp: nowTime(),
             },
@@ -147,6 +256,7 @@ export function OverviewAndSimulator({
                   ? {
                       ...m,
                       text: action.text,
+                      html: action.html,
                       buttons: action.buttons,
                       edited: true,
                       timestamp: nowTime(),
@@ -161,6 +271,7 @@ export function OverviewAndSimulator({
                 id: `b_${Date.now()}_${Math.random()}`,
                 sender: 'bot',
                 text: action.text,
+                html: action.html,
                 buttons: action.buttons,
                 timestamp: nowTime(),
               },
@@ -173,6 +284,7 @@ export function OverviewAndSimulator({
               id: `notify_${Date.now()}_${Math.random()}`,
               sender: 'bot',
               text: `[Уведомление пользователю ${action.telegramId}]\n${action.text}`,
+              html: action.html,
               buttons: action.buttons,
               timestamp: nowTime(),
             },
@@ -184,6 +296,9 @@ export function OverviewAndSimulator({
               id: `inv_${Date.now()}_${Math.random()}`,
               sender: 'bot',
               text: `Счёт Telegram Stars: ${action.title} — ${action.amountStars} ⭐\n${action.description}`,
+              html: formatRichMessageHtml(
+                `Счёт Telegram Stars: ${action.title}\n━━━━━━━━━━\nК оплате: ${action.amountStars} ⭐\n${action.description}`,
+              ),
               invoiceTariff: action.tariff,
               timestamp: nowTime(),
             },
@@ -195,6 +310,7 @@ export function OverviewAndSimulator({
               id: `doc_${Date.now()}_${Math.random()}`,
               sender: 'bot',
               text: `${action.caption}\n📎 Файл: ${action.filename}`,
+              html: formatRichMessageHtml(`${action.caption}\n📎 Файл: ${action.filename}`),
               documentFile: {
                 filename: action.filename,
                 content: action.content,
@@ -211,6 +327,7 @@ export function OverviewAndSimulator({
               id: tempId,
               sender: 'bot',
               text: action.checkingText,
+              html: action.checkingHtml,
               timestamp: nowTime(),
             },
           ]);
@@ -222,6 +339,7 @@ export function OverviewAndSimulator({
                 ? {
                     ...m,
                     text: live.text,
+                    html: live.html,
                     buttons: live.buttons,
                     edited: true,
                     timestamp: nowTime(),
@@ -237,6 +355,7 @@ export function OverviewAndSimulator({
               id: tempId,
               sender: 'bot',
               text: action.searchingText,
+              html: action.searchingHtml,
               timestamp: nowTime(),
             },
           ]);
@@ -253,6 +372,7 @@ export function OverviewAndSimulator({
                   ? {
                       ...m,
                       text: `${action.searchingText}\n${frames[frame % 2]} ${bar}  идёт проверка…`,
+                      html: undefined,
                     }
                   : m,
               ),
@@ -264,6 +384,7 @@ export function OverviewAndSimulator({
               minTon: action.minTon,
               wordsOnly: action.wordsOnly,
               pattern: action.pattern,
+              lengthMode: action.lengthMode,
               prefix: action.prefix,
               mask: action.mask,
             });
@@ -277,6 +398,7 @@ export function OverviewAndSimulator({
                   id: `warn_${Date.now()}`,
                   sender: 'bot',
                   text: liveRes.warning || '',
+                  html: formatRichMessageHtml(liveRes.warning || ''),
                   timestamp: nowTime(),
                 },
               ]);
@@ -289,6 +411,7 @@ export function OverviewAndSimulator({
                   id: `card_${Date.now()}_${idx}`,
                   sender: 'bot' as const,
                   text: c.text,
+                  html: c.html,
                   buttons: c.buttons,
                   timestamp: nowTime(),
                 })),
@@ -346,6 +469,7 @@ export function OverviewAndSimulator({
                         id: `card_${Date.now()}_${idx}`,
                         sender: 'bot',
                         text: c.text,
+                        html: c.html,
                         buttons: c.buttons,
                         timestamp: nowTime(),
                       }))
@@ -354,6 +478,7 @@ export function OverviewAndSimulator({
                           id: `res_${Date.now()}_${Math.random()}`,
                           sender: 'bot',
                           text: action.resultText,
+                          html: action.resultHtml,
                           timestamp: nowTime(),
                         },
                       ];
@@ -368,6 +493,7 @@ export function OverviewAndSimulator({
                       ? {
                           ...m,
                           text: action.missText,
+                          html: action.missHtml,
                           buttons: action.missButtons,
                           edited: true,
                           timestamp: nowTime(),
@@ -414,6 +540,7 @@ export function OverviewAndSimulator({
         id: `reset_${Date.now()}`,
         sender: 'bot',
         text: store.settings.texts.welcome,
+        html: formatRichMessageHtml(store.settings.texts.welcome),
         buttons: [
           [
             { text: '🔎 Найти юзы', callbackData: 'cmd:find' },
@@ -525,8 +652,8 @@ export function OverviewAndSimulator({
                 Живой тест бота в Telegram
               </h2>
               <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">
-                Все тексты жирным курсивом · при находе статус удаляется · иначе
-                меняется на «{store.settings.texts.notFound}»
+                Карточное HTML-оформление (цитаты, копируемые чипы, жирные заголовки) ·
+                ИИ-автоответчик чата
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -571,16 +698,17 @@ export function OverviewAndSimulator({
               Команды:
             </span>
             {[
-              { label: '/find (Fragment+t.me)', cmd: '/find' },
+              { label: '/find (5–8 букв)', cmd: '/find' },
               { label: '/filters', cmd: '/filters' },
+              { label: '/ask Что такое CVCVC?', cmd: '/ask Что такое CVCVC?' },
+              { label: 'Тест блока: код Python', cmd: 'Напиши код на Python' },
               { label: '/watch music', cmd: '/watch music' },
-              { label: '/watchlist', cmd: '/watchlist' },
-              { label: '/export (.txt)', cmd: '/export' },
+              { label: '/export', cmd: '/export' },
               { label: '/ref', cmd: '/ref' },
-              { label: '/check belto', cmd: '/check belto' },
+              { label: '/check aurora', cmd: '/check aurora' },
               { label: '/buy', cmd: '/buy' },
               ...(activePersona?.role === 'admin'
-                ? [{ label: '/admin (выдать доступ)', cmd: '/admin' }]
+                ? [{ label: '/admin', cmd: '/admin' }]
                 : []),
             ].map((item) => (
               <button
@@ -588,7 +716,7 @@ export function OverviewAndSimulator({
                 type="button"
                 disabled={isSending}
                 onClick={() => void handleDispatch({ text: item.cmd })}
-                className="px-3 py-1.5 min-h-[34px] text-xs font-mono bg-white border border-slate-200 rounded-md text-slate-700 hover:border-blue-400 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="px-2.5 py-1 min-h-[30px] text-[11px] font-mono bg-white border border-slate-200 rounded-md text-slate-700 hover:border-blue-400 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 {item.label}
               </button>
@@ -599,7 +727,7 @@ export function OverviewAndSimulator({
           <div
             ref={chatContainerRef}
             data-testid="simulator-messages"
-            className="flex-1 min-h-[300px] max-h-[360px] overflow-y-auto p-4 space-y-3 bg-slate-100/70"
+            className="flex-1 min-h-[320px] max-h-[410px] overflow-y-auto p-4 space-y-3 bg-slate-100/70"
           >
             {messages.map((msg) => {
               const isUser = msg.sender === 'user';
@@ -609,21 +737,27 @@ export function OverviewAndSimulator({
                   className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-xl px-4 py-2.5 text-sm leading-relaxed border ${
+                    className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed border shadow-xs ${
                       isUser
                         ? 'bg-blue-700 text-white border-blue-700'
                         : 'bg-white text-slate-900 border-slate-200'
                     }`}
                   >
-                    <div
-                      className={
-                        isUser
-                          ? 'whitespace-pre-wrap'
-                          : 'whitespace-pre-wrap font-bold italic'
-                      }
-                    >
-                      {msg.text}
-                    </div>
+                    {isUser ? (
+                      <div className="whitespace-pre-wrap">{msg.text}</div>
+                    ) : msg.html ? (
+                      renderTelegramHtml(msg.html, (codeVal) => {
+                        if (codeVal.startsWith('/')) {
+                          setInputText(codeVal);
+                        } else {
+                          void navigator.clipboard?.writeText(codeVal);
+                        }
+                      })
+                    ) : (
+                      <div className="whitespace-pre-wrap font-semibold text-slate-800">
+                        {msg.text}
+                      </div>
+                    )}
 
                     {msg.documentFile && (
                       <div className="mt-2.5 pt-2 border-t border-slate-100">
@@ -752,7 +886,7 @@ export function OverviewAndSimulator({
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="Введите /find, /check belto, /filters…"
+              placeholder="Напишите вопрос ИИ или /find, /check aurora, /filters…"
               className="flex-1 min-w-0 min-h-[42px] text-base sm:text-sm px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
             />
             <button

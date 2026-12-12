@@ -2,6 +2,7 @@ import {
   estimateTon,
   getEffectiveFilter,
   isValidUsername,
+  matchesLengthMode,
   matchesMask,
   matchesPattern,
   normalizeFilterMask,
@@ -9,12 +10,17 @@ import {
   normalizeUsername,
 } from './finder/candidates.ts';
 import {
+  detectBotLanguage,
+  getBotLocalizedCopy,
+} from './i18n.ts';
+import {
   buildGemButtons,
   formatDateRu,
   formatFiltersText,
   formatGemCardText,
   formatPackResultsText,
   formatReferralText,
+  formatRichMessageHtml,
   formatTariffsText,
   normalizeQuery,
   patternLabelRu,
@@ -36,6 +42,7 @@ import type {
   SearchLog,
   TariffPlan,
   UsernameCheckRecord,
+  UsernameLengthMode,
   UsernamePattern,
   WatchlistEntry,
 } from './types.ts';
@@ -70,6 +77,7 @@ export const DEFAULT_PERSONAL_FILTER: PersonalFilterConfig = {
   minTon: null,
   wordsOnly: null,
   pattern: 'any',
+  lengthMode: 'any',
   prefix: '',
   mask: '',
   notifyOnFind: true,
@@ -80,9 +88,11 @@ export function ensurePersonalFilter(user: BotUser): PersonalFilterConfig {
     minTon: user.personalFilter?.minTon ?? null,
     wordsOnly: user.personalFilter?.wordsOnly ?? null,
     pattern: user.personalFilter?.pattern ?? 'any',
+    lengthMode: user.personalFilter?.lengthMode ?? 'any',
     prefix: normalizeFilterPrefix(user.personalFilter?.prefix || ''),
     mask: normalizeFilterMask(user.personalFilter?.mask || ''),
     notifyOnFind: user.personalFilter?.notifyOnFind ?? true,
+    lang: user.personalFilter?.lang ?? user.lang,
   };
 }
 
@@ -103,9 +113,14 @@ function upsertUser(
   let user = store.users.find((u) => u.telegramId === input.telegramId);
   let isNew = false;
   let grantedTrialText: string | null = null;
+  const detectedLang = input.languageCode
+    ? detectBotLanguage(input.languageCode)
+    : undefined;
 
   if (!user) {
     isNew = true;
+    const userLang = detectedLang ?? 'ru';
+    const loc = getBotLocalizedCopy(userLang);
     const role: 'user' | 'admin' =
       isAdminFromEnv || shouldAutoPromote ? 'admin' : 'user';
     const trialHours = store.settings.autoTrialHours ?? 0;
@@ -121,21 +136,25 @@ function upsertUser(
         trialExpiry = new Date(
           now.getTime() + trialHours * 3_600_000,
         ).toISOString();
-        trialPlanName = `Авто-триал (${trialHours} ч)`;
+        trialPlanName =
+          userLang === 'en'
+            ? `Auto-trial (${trialHours}h)`
+            : `Авто-триал (${trialHours} ч)`;
         trialClaimed = true;
-        grantedTrialText = `🎁 Бонус новичка: активирован бесплатный безлимит на ${trialHours} ч.!`;
+        grantedTrialText = loc.trialGrantedHours(trialHours);
       } else if (trialSearches > 0) {
         freeSearchesLeft = trialSearches;
         trialClaimed = true;
-        grantedTrialText = `🎁 Бонус новичка: начислено ${trialSearches} бесплатный пробный поиск (/find)!`;
+        grantedTrialText = loc.trialGrantedSearches(trialSearches);
       }
     }
 
     user = {
       telegramId: input.telegramId,
       username: input.username || `user_${input.telegramId}`,
-      firstName: input.firstName || 'Пользователь',
+      firstName: input.firstName || (userLang === 'en' ? 'User' : 'Пользователь'),
       role,
+      lang: userLang,
       subscriptionExpiresAt: trialExpiry,
       activePlanName: trialPlanName,
       freeSearchesLeft,
@@ -149,13 +168,16 @@ function upsertUser(
       referralRewarded: false,
       referralCount: 0,
       referralDaysEarned: 0,
-      personalFilter: { ...DEFAULT_PERSONAL_FILTER },
+      personalFilter: { ...DEFAULT_PERSONAL_FILTER, lang: userLang },
       renewalReminderSentForExpiry: null,
     };
     store.users.unshift(user);
   } else {
     user.username = input.username || user.username;
     user.firstName = input.firstName || user.firstName;
+    if (!user.lang && detectedLang) {
+      user.lang = detectedLang;
+    }
     if (isAdminFromEnv || shouldAutoPromote) {
       user.role = 'admin';
     }
@@ -294,6 +316,24 @@ function buildPersonalFiltersButtons(
     ],
     [
       {
+        text: `5–8 букв${eff.lengthMode === 'any' ? ' ✓' : ''}`,
+        callbackData: 'flt:len:any',
+      },
+      {
+        text: `5 б.${eff.lengthMode === '5' ? ' ✓' : ''}`,
+        callbackData: 'flt:len:5',
+      },
+      {
+        text: `6 б.${eff.lengthMode === '6' ? ' ✓' : ''}`,
+        callbackData: 'flt:len:6',
+      },
+      {
+        text: `7–8 б.${eff.lengthMode === '7_8' ? ' ✓' : ''}`,
+        callbackData: 'flt:len:7_8',
+      },
+    ],
+    [
+      {
         text: `***io${pf.mask === '***io' ? ' ✓' : ''}`,
         callbackData: 'flt:mask:***io',
       },
@@ -302,8 +342,8 @@ function buildPersonalFiltersButtons(
         callbackData: 'flt:mask:***ex',
       },
       {
-        text: `*oo*${pf.mask === '*oo**' ? ' ✓' : ''}`,
-        callbackData: 'flt:mask:*oo**',
+        text: `***lux${pf.mask === '***lux' ? ' ✓' : ''}`,
+        callbackData: 'flt:mask:***lux',
       },
     ],
     [
@@ -331,7 +371,7 @@ function makeMessageAction(
   return {
     type: 'send_message',
     text,
-    html: toBoldItalicHtml(text),
+    html: formatRichMessageHtml(text),
     parseMode: 'HTML',
     buttons,
   };
@@ -344,7 +384,7 @@ function makeEditAction(
   return {
     type: 'edit_message',
     text,
-    html: toBoldItalicHtml(text),
+    html: formatRichMessageHtml(text),
     parseMode: 'HTML',
     buttons,
   };
@@ -357,6 +397,7 @@ export function searchPack(
     minTon?: number;
     wordsOnly?: boolean;
     pattern?: UsernamePattern;
+    lengthMode?: UsernameLengthMode;
     prefix?: string;
     mask?: string;
   },
@@ -366,6 +407,7 @@ export function searchPack(
   const minTon = options?.minTon ?? 0;
   const wordsOnly = options?.wordsOnly ?? false;
   const pattern = options?.pattern ?? 'any';
+  const lengthMode = options?.lengthMode ?? 'any';
   const prefix = normalizeFilterPrefix(options?.prefix || '');
   const mask = normalizeFilterMask(options?.mask || '');
 
@@ -389,6 +431,9 @@ export function searchPack(
       return false;
     }
     if (pattern !== 'any' && isValidUsername(u) && !matchesPattern(u, pattern)) {
+      return false;
+    }
+    if (!mask && isValidUsername(u) && !matchesLengthMode(u, lengthMode)) {
       return false;
     }
     if (prefix && !u.startsWith(prefix)) {
@@ -590,7 +635,7 @@ export function processSuccessfulPayment(
           type: 'notify_user',
           telegramId: updatedRef.telegramId,
           text: bonusText,
-          html: toBoldItalicHtml(bonusText),
+          html: formatRichMessageHtml(bonusText),
         });
       }
     }
@@ -647,7 +692,7 @@ export function buildRenewalReminderPayload(
   ].join('\n');
   return {
     text,
-    html: toBoldItalicHtml(text),
+    html: formatRichMessageHtml(text),
     buttons: buildBuyButtons(store.tariffs),
   };
 }
@@ -837,10 +882,19 @@ function denyWithPaywall(
   });
   store.logs = store.logs.slice(0, 100);
 
-  const paywallText = `${store.settings.texts.paywall}\n━━━━━━━━━━\n${formatTariffsText(store.tariffs)}`;
+  const isEn = user.lang === 'en';
+  const paywallHeader = isEn
+    ? getBotLocalizedCopy('en').paywall
+    : store.settings.texts.paywall;
+  const paywallText = `${paywallHeader}\n━━━━━━━━━━\n${formatTariffsText(store.tariffs)}`;
   const buttons: BotInlineButton[][] = [
     ...buildBuyButtons(store.tariffs),
-    [{ text: '🤝 Пригласить друга (+3 дн.)', callbackData: 'cmd:ref' }],
+    [
+      {
+        text: isEn ? '🤝 Invite a friend (+3 days)' : '🤝 Пригласить друга (+3 дн.)',
+        callbackData: 'cmd:ref',
+      },
+    ],
   ];
   return {
     store,
@@ -873,7 +927,7 @@ export function addWatchlistEntry(
   if (!isValidUsername(clean)) {
     return {
       store,
-      error: 'Укажите 5-буквенный латинский юз без цифр, например: /watch music',
+      error: 'Укажите латинский юз из 5–8 букв без цифр, например: /watch music',
     };
   }
   const next = cloneStore(store);
@@ -929,7 +983,7 @@ export function buildExportPackContent(
   const datePart = now.toISOString().slice(0, 10);
   const seen = new Set<string>();
   const lines: string[] = [
-    `# Five Letter Gem Hunter Export (${datePart})`,
+    `# Gem Hunter Export (${datePart})`,
     '# username | estimate_ton | link | source',
     '',
   ];
@@ -1113,7 +1167,7 @@ export function processBotInput(
             type: 'notify_user',
             telegramId: targetId,
             text: userNotice,
-            html: toBoldItalicHtml(userNotice),
+            html: formatRichMessageHtml(userNotice),
             buttons: [
               [
                 { text: '🔎 Найти юзы', callbackData: 'cmd:find' },
@@ -1189,7 +1243,7 @@ export function processBotInput(
         return {
           store,
           actions: [
-            makeEditAction('Юз должен состоять из 5 латинских букв.'),
+            makeEditAction('Юз должен состоять из 5–8 латинских букв.'),
           ],
         };
       }
@@ -1253,6 +1307,11 @@ export function processBotInput(
         if (['any', 'palindrome', 'cvcvc', 'rare_free', 'doubles'].includes(pat)) {
           pf.pattern = pat;
         }
+      } else if (cb.startsWith('flt:len:')) {
+        const len = cb.slice(8) as UsernameLengthMode;
+        if (['any', '5', '6', '7_8'].includes(len)) {
+          pf.lengthMode = len;
+        }
       } else if (cb.startsWith('flt:mask:')) {
         const nextMask = normalizeFilterMask(cb.slice(9));
         pf.mask = pf.mask === nextMask ? '' : nextMask;
@@ -1260,6 +1319,7 @@ export function processBotInput(
         pf.minTon = null;
         pf.wordsOnly = null;
         pf.pattern = 'any';
+        pf.lengthMode = 'any';
         pf.prefix = '';
         pf.mask = '';
         pf.notifyOnFind = true;
@@ -1318,7 +1378,7 @@ export function processBotInput(
             description: `${tariff.audience} · Доступ к /find и /check на ${tariff.durationDays} дн.`,
             amountStars: tariff.starsPrice,
             payload: `tariff:${tariff.id}:${user.telegramId}`,
-            fallbackHtml: toBoldItalicHtml(fallbackText),
+            fallbackHtml: formatRichMessageHtml(fallbackText),
           },
         ],
       };
@@ -1342,7 +1402,7 @@ export function processBotInput(
             tariff,
             amountUsdt,
             fallbackText,
-            fallbackHtml: toBoldItalicHtml(fallbackText),
+            fallbackHtml: formatRichMessageHtml(fallbackText),
           },
         ],
       };
@@ -1362,14 +1422,26 @@ export function processBotInput(
       store,
       actions: [
         makeMessageAction(
-          'Напишите /find для поиска свободных юзов или /help для списка команд.',
+          'Напишите /find для поиска красивых юзов или задайте любой вопрос в чат!',
         ),
       ],
     };
   }
 
-  // Non-command plain text: short hint instead of spamming full help (Section 10 #7)
+  // Non-command plain text: route to free Gemini AI auto-responder (with safety/coding guardrails) when enabled
   if (!rawText.startsWith('/')) {
+    if (store.settings.aiChatEnabled !== false) {
+      return {
+        store,
+        actions: [
+          {
+            type: 'ai_chat_reply',
+            userText: rawText,
+            username: user.username,
+          },
+        ],
+      };
+    }
     return {
       store,
       actions: [
@@ -1411,36 +1483,65 @@ export function processBotInput(
       }
     }
 
+    const isEn = user.lang === 'en';
     const trialBanner = grantedTrialText ? `\n\n${grantedTrialText}` : '';
-    const buttons: BotInlineButton[][] = [
-      [
-        { text: '🔎 Найти юзы', callbackData: 'cmd:find' },
-        { text: '💳 Подписка (Stars / USDT)', callbackData: 'cmd:buy' },
-      ],
-      [
-        { text: '🎭 Маски и фильтры', callbackData: 'cmd:filters' },
-        { text: '🎯 Снайпер /watch', callbackData: 'cmd:watchlist' },
-      ],
-      [
-        { text: '📄 Экспорт .txt', callbackData: 'cmd:export' },
-        { text: '🤝 Друзья (+3 дн.)', callbackData: 'cmd:ref' },
-      ],
-      ...(hasPublicMiniAppUrl
-        ? [[{ text: '📱 Открыть Mini App', webAppUrl: rawMiniAppUrl }]]
-        : []),
-      ...(user.role === 'admin'
-        ? [[{ text: '👑 Админ: выдать подписку', callbackData: 'cmd:admin' }]]
-        : []),
-      [
-        { text: '👤 Профиль', callbackData: 'cmd:profile' },
-        { text: '❓ Помощь', callbackData: 'cmd:help' },
-      ],
-    ];
+    const buttons: BotInlineButton[][] = isEn
+      ? [
+          [
+            { text: '🔎 Find gems', callbackData: 'cmd:find' },
+            { text: '💳 Subscribe (Stars / USDT)', callbackData: 'cmd:buy' },
+          ],
+          [
+            { text: '🎭 Masks & Filters', callbackData: 'cmd:filters' },
+            { text: '🎯 Sniper /watch', callbackData: 'cmd:watchlist' },
+          ],
+          [
+            { text: '📄 Export .txt', callbackData: 'cmd:export' },
+            { text: '🤝 Invite (+3d)', callbackData: 'cmd:ref' },
+          ],
+          ...(hasPublicMiniAppUrl
+            ? [[{ text: '📱 Open Mini App', webAppUrl: rawMiniAppUrl }]]
+            : []),
+          ...(user.role === 'admin'
+            ? [[{ text: '👑 Admin Panel', callbackData: 'cmd:admin' }]]
+            : []),
+          [
+            { text: '👤 Profile', callbackData: 'cmd:profile' },
+            { text: '❓ Help', callbackData: 'cmd:help' },
+          ],
+        ]
+      : [
+          [
+            { text: '🔎 Найти юзы', callbackData: 'cmd:find' },
+            { text: '💳 Подписка (Stars / USDT)', callbackData: 'cmd:buy' },
+          ],
+          [
+            { text: '🎭 Маски и фильтры', callbackData: 'cmd:filters' },
+            { text: '🎯 Снайпер /watch', callbackData: 'cmd:watchlist' },
+          ],
+          [
+            { text: '📄 Экспорт .txt', callbackData: 'cmd:export' },
+            { text: '🤝 Друзья (+3 дн.)', callbackData: 'cmd:ref' },
+          ],
+          ...(hasPublicMiniAppUrl
+            ? [[{ text: '📱 Открыть Mini App', webAppUrl: rawMiniAppUrl }]]
+            : []),
+          ...(user.role === 'admin'
+            ? [[{ text: '👑 Админ: выдать подписку', callbackData: 'cmd:admin' }]]
+            : []),
+          [
+            { text: '👤 Профиль', callbackData: 'cmd:profile' },
+            { text: '❓ Помощь', callbackData: 'cmd:help' },
+          ],
+        ];
+    const welcomeText = isEn
+      ? getBotLocalizedCopy('en').welcome
+      : store.settings.texts.welcome;
     return {
       store,
       actions: [
         makeMessageAction(
-          `${store.settings.texts.welcome}${refLinkedBanner}${trialBanner}`,
+          `${welcomeText}${refLinkedBanner}${trialBanner}`,
           buttons,
         ),
       ],
@@ -1453,15 +1554,17 @@ export function processBotInput(
         store,
         actions: [
           makeMessageAction(
-            'Mini App пока работает на приватном dev-адресе (он просит вход в Google). Опубликуйте приложение (Publish) или укажите публичный HTTPS-адрес в панели, а пока все функции доступны прямо здесь в чате:',
+            user.lang === 'en'
+              ? 'Mini App is currently on a private dev URL. Publish the app or set a public HTTPS URL in settings. All commands also work right here in chat:'
+              : 'Mini App пока работает на приватном dev-адресе (он просит вход в Google). Опубликуйте приложение (Publish) или укажите публичный HTTPS-адрес в панели, а пока все функции доступны прямо здесь в чате:',
             [
               [
-                { text: '🔎 Найти юзы', callbackData: 'cmd:find' },
-                { text: '🎯 Фильтры', callbackData: 'cmd:filters' },
+                { text: user.lang === 'en' ? '🔎 Find gems' : '🔎 Найти юзы', callbackData: 'cmd:find' },
+                { text: user.lang === 'en' ? '🎯 Filters' : '🎯 Фильтры', callbackData: 'cmd:filters' },
               ],
               [
-                { text: '💳 Подписка', callbackData: 'cmd:buy' },
-                { text: '👤 Профиль', callbackData: 'cmd:profile' },
+                { text: user.lang === 'en' ? '💳 Subscribe' : '💳 Подписка', callbackData: 'cmd:buy' },
+                { text: user.lang === 'en' ? '👤 Profile' : '👤 Профиль', callbackData: 'cmd:profile' },
               ],
             ],
           ),
@@ -1472,17 +1575,23 @@ export function processBotInput(
       store,
       actions: [
         makeMessageAction(
-          'Нажмите кнопку ниже, чтобы открыть Mini App для поиска юзов и управления подпиской:',
-          [[{ text: '📱 Открыть Mini App', webAppUrl: rawMiniAppUrl }]],
+          user.lang === 'en'
+            ? 'Tap below to open the Liquid Glass Mini App:'
+            : 'Нажмите кнопку ниже, чтобы открыть Mini App для поиска юзов и управления подпиской:',
+          [[{ text: user.lang === 'en' ? '📱 Open Mini App' : '📱 Открыть Mini App', webAppUrl: rawMiniAppUrl }]],
         ),
       ],
     };
   }
 
   if (command === '/help') {
+    const helpText =
+      user.lang === 'en'
+        ? getBotLocalizedCopy('en').help
+        : store.settings.texts.help;
     return {
       store,
-      actions: [makeMessageAction(store.settings.texts.help)],
+      actions: [makeMessageAction(helpText)],
     };
   }
 
@@ -1562,7 +1671,10 @@ export function processBotInput(
   }
 
   if (command === '/buy') {
-    const text = `💳 Доступные тарифы:\n━━━━━━━━━━\n${formatTariffsText(store.tariffs)}\n\nОплата мгновенно в Telegram Stars ⭐ или криптой (@CryptoBot USDT/TON).\n🔑 Есть ключ? Введите: /activate КЛЮЧ`;
+    const text =
+      user.lang === 'en'
+        ? `💳 Available Plans:\n━━━━━━━━━━\n${formatTariffsText(store.tariffs)}\n\nInstant activation via Telegram Stars ⭐ or @CryptoBot (USDT / TON).\n🔑 Have a key? Send: /activate KEY`
+        : `💳 Доступные тарифы:\n━━━━━━━━━━\n${formatTariffsText(store.tariffs)}\n\nОплата мгновенно в Telegram Stars ⭐ или криптой (@CryptoBot USDT/TON).\n🔑 Есть ключ? Введите: /activate КЛЮЧ`;
     return {
       store,
       actions: [makeMessageAction(text, buildBuyButtons(store.tariffs))],
@@ -1577,6 +1689,29 @@ export function processBotInput(
     return handleFind(store, user, argText, now);
   }
 
+  if (command === '/ask' || command === '/ai') {
+    if (!argText) {
+      return {
+        store,
+        actions: [
+          makeMessageAction(
+            'Напишите вопрос после команды, например: /ask Какой дорогой юз придумать для крипто-канала? (Или просто напишите сообщение в чат!)',
+          ),
+        ],
+      };
+    }
+    return {
+      store,
+      actions: [
+        {
+          type: 'ai_chat_reply',
+          userText: argText,
+          username: user.username,
+        },
+      ],
+    };
+  }
+
   if (command === '/check') {
     const target = normalizeUsername(argText.split(/\s+/)[0] || '');
     if (!isValidUsername(target)) {
@@ -1584,7 +1719,7 @@ export function processBotInput(
         store,
         actions: [
           makeMessageAction(
-            'Напишите юз из 5 латинских букв без цифр, например: /check belto',
+            'Напишите юз из 5–8 латинских букв без цифр, например: /check belto или /check aurora',
           ),
         ],
       };
@@ -1617,7 +1752,7 @@ export function processBotInput(
         store,
         actions: [
           makeMessageAction(
-            'Напишите юз из 5 латинских букв без цифр, например: /save belto',
+            'Напишите юз из 5–8 латинских букв без цифр, например: /save belto',
           ),
         ],
       };
@@ -1760,7 +1895,7 @@ export function processBotInput(
       type: 'notify_user',
       telegramId: t.telegramId,
       text: bodyText,
-      html: toBoldItalicHtml(bodyText),
+      html: formatRichMessageHtml(bodyText),
       buttons: [[{ text: '🔎 Искать юзы', callbackData: 'cmd:find' }]],
     }));
     actions.unshift(
@@ -1934,7 +2069,7 @@ export function processBotInput(
         type: 'notify_user',
         telegramId: res.user.telegramId,
         text: userNotice,
-        html: toBoldItalicHtml(userNotice),
+        html: formatRichMessageHtml(userNotice),
         buttons: [
           [
             { text: '🔎 Найти юзы', callbackData: 'cmd:find' },
@@ -2169,7 +2304,7 @@ function handleReferral(
     bonusDays: REFERRAL_BONUS_DAYS,
   });
 
-  const shareText = `Ищу редкие 5-буквенные юзернеймы в Telegram без Fragment! Заходи по ссылке:`;
+  const shareText = `Ищу редкие и красивые юзернеймы в Telegram (5–8 букв) без Fragment! Заходи по ссылке:`;
   const buttons: BotInlineButton[][] = [
     ...(botUsername
       ? [
@@ -2216,7 +2351,7 @@ function handleWatchlist(
     '━━━━━━━━━━',
     ...(list.length === 0
       ? [
-          'Пока пусто. Добавьте любой занятый 5-буквенный юз:',
+          'Пока пусто. Добавьте любой занятый юз (5–8 букв):',
           '/watch music — бот проверит его и пришлёт мгновенный пуш, если юз освободится или попадёт на Fragment!',
         ]
       : list.map(
@@ -2279,7 +2414,7 @@ function handleExportPack(
         filename: exp.filename,
         content: exp.content,
         caption,
-        captionHtml: toBoldItalicHtml(caption),
+        captionHtml: formatRichMessageHtml(caption),
         buttons: [
           [
             { text: '🔎 Найти ещё', callbackData: 'cmd:find' },
@@ -2304,6 +2439,7 @@ function handleFilters(
       pf.minTon = null;
       pf.wordsOnly = null;
       pf.pattern = 'any';
+      pf.lengthMode = 'any';
       pf.prefix = '';
       pf.mask = '';
       pf.notifyOnFind = true;
@@ -2329,6 +2465,7 @@ function handleFilters(
     pf.minTon !== null ||
     pf.wordsOnly !== null ||
     pf.pattern !== 'any' ||
+    (pf.lengthMode && pf.lengthMode !== 'any') ||
     Boolean(pf.prefix) ||
     Boolean(pf.mask);
 
@@ -2434,13 +2571,21 @@ function handleFind(
     [{ text: '📄 Экспорт .txt', callbackData: 'cmd:export' }],
   ];
 
-  // If no query arg: run live 5-letter Gem Hunter batch (Fragment + t.me)
+  // If no query arg: run live 5–8 letter Gem Hunter batch (Fragment + t.me)
   if (!query) {
+    const lenDesc =
+      eff.lengthMode === '5'
+        ? '5 букв'
+        : eff.lengthMode === '6'
+          ? '6 букв'
+          : eff.lengthMode === '7_8'
+            ? '7–8 букв'
+            : '5–8 букв';
     store.logs.unshift({
       id: `log_${now.getTime()}_${Math.random().toString(36).slice(2, 6)}`,
       telegramId: user.telegramId,
       username: user.username,
-      query: eff.mask ? `/find (${eff.mask})` : '/find (пачка 5 букв)',
+      query: eff.mask ? `/find (${eff.mask})` : `/find (пачка ${lenDesc})`,
       foundCount: 0,
       accessType: access.accessType,
       timestamp: now.toISOString(),
@@ -2459,6 +2604,7 @@ function handleFind(
           minTon: eff.minTon,
           wordsOnly: eff.wordsOnly,
           pattern: eff.pattern,
+          lengthMode: eff.lengthMode,
           prefix: eff.prefix,
           mask: eff.mask,
           missButtons,
@@ -2472,6 +2618,7 @@ function handleFind(
     minTon: eff.minTon,
     wordsOnly: eff.wordsOnly,
     pattern: eff.pattern,
+    lengthMode: eff.lengthMode,
     prefix: eff.prefix,
     mask: eff.mask,
   });
@@ -2483,8 +2630,8 @@ function handleFind(
       c.estimateTon >= eff.minTon &&
       (!eff.wordsOnly || c.isWord) &&
       (eff.pattern === 'any' || matchesPattern(c.username, eff.pattern)) &&
+      (eff.mask ? matchesMask(c.username, eff.mask) : matchesLengthMode(c.username, eff.lengthMode)) &&
       (!eff.prefix || c.username.startsWith(eff.prefix)) &&
-      (!eff.mask || matchesMask(c.username, eff.mask)) &&
       c.username.includes(normalizeUsername(query)) &&
       !matches.some((m) => m.username === c.username),
   );
@@ -2522,7 +2669,7 @@ function handleFind(
           confirmed: false,
           note: m.note,
           text: cardText,
-          html: toBoldItalicHtml(cardText),
+          html: formatRichMessageHtml(cardText),
           buttons: buildGemButtons(m.username),
         };
       }),
@@ -2542,7 +2689,7 @@ function handleFind(
         confirmed: c.confirmed,
         note: c.note,
         text: cardText,
-        html: toBoldItalicHtml(cardText),
+        html: formatRichMessageHtml(cardText),
         buttons: buildGemButtons(c.username),
       };
     }),
@@ -2567,7 +2714,7 @@ function handleFind(
         onMiss: 'edit_message',
         found: totalMatches > 0,
         resultText,
-        resultHtml: toBoldItalicHtml(resultText),
+        resultHtml: formatRichMessageHtml(resultText),
         cards: cards.length > 0 ? cards : undefined,
         missText,
         missHtml: toBoldItalicHtml(missText),

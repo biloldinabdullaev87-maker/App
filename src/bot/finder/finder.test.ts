@@ -6,15 +6,22 @@ import {
   normalizeUsername,
   pickCandidates,
 } from './candidates.ts';
-import { parseFragment, tmeLooksFree } from './pages.ts';
+import {
+  extractFragmentTonPrice,
+  parseFragment,
+  tmeLooksFree,
+} from './pages.ts';
 import { runGemSearch, type FetchLike } from './search.ts';
 
-test('isValidUsername enforces exact 5 lowercase Latin letters', () => {
+test('isValidUsername enforces 5 to 8 lowercase Latin letters', () => {
   assert.equal(isValidUsername('belto'), true);
   assert.equal(isValidUsername('aaaaa'), true);
+  assert.equal(isValidUsername('aurora'), true);
+  assert.equal(isValidUsername('diamond'), true);
+  assert.equal(isValidUsername('abcdefgh'), true);
   assert.equal(isValidUsername('bel1o'), false);
   assert.equal(isValidUsername('abcd'), false);
-  assert.equal(isValidUsername('abcdef'), false);
+  assert.equal(isValidUsername('abcdefghi'), false);
   assert.equal(isValidUsername('bel_o'), false);
   assert.equal(normalizeUsername(' @BelTo '), 'belto');
 });
@@ -41,7 +48,7 @@ test('estimateTon matches dictionary word, cvcvc, palindrome, and rare-letter pe
   assert.equal(rarePenalty.ton, 2); // 14 - 3*4 = 2
 });
 
-test('parseFragment and tmeLooksFree classify Fragment and t.me responses', () => {
+test('parseFragment and tmeLooksFree classify Fragment and extract TON bid', () => {
   assert.deepEqual(parseFragment(302, ''), {
     onFragment: false,
     label: 'Unavailable',
@@ -52,6 +59,16 @@ test('parseFragment and tmeLooksFree classify Fragment and t.me responses', () =
       '<span class="tm-section-header-status">On auction</span>',
     ),
     { onFragment: true, label: 'On auction' },
+  );
+  const withBid = parseFragment(
+    200,
+    '<span class="tm-section-header-status">On auction</span><div class="table-cell-value tm-value icon-before icon-ton">145</div>',
+  );
+  assert.equal(withBid.onFragment, true);
+  assert.equal(withBid.priceTon, 145);
+  assert.equal(
+    extractFragmentTonPrice('<span class="icon-ton">1,250.5</span>'),
+    1250.5,
   );
   assert.equal(tmeLooksFree('<html><div class="tgme_page_title">X</div></html>'), false);
   assert.equal(tmeLooksFree('<html><div>If you have Telegram...</div></html>'), true);
@@ -190,5 +207,22 @@ test('smart masks (-io, k*m*t) and doubles pattern filter accurately', async () 
   });
   assert.ok(doublesPack.length > 0);
   assert.ok(doublesPack.every((c) => hasDoubleLetters(c.username)));
+
+  const sixLetterWords = pickCandidates({
+    count: 8,
+    minTon: 20,
+    wordsOnly: true,
+    lengthMode: '6',
+  });
+  assert.ok(sixLetterWords.length > 0);
+  assert.ok(
+    sixLetterWords.every((c) => c.username.length === 6 && c.isWord && c.ton >= 20),
+  );
+
+  assert.equal(normalizeFilterMask('-lux'), '***lux');
+  assert.equal(matchesMask('velux', '**lux'), true);
+  assert.equal(matchesMask('neolux', '***lux'), true);
+  assert.ok(estimateTon('aurora').isWord);
+  assert.ok(estimateTon('aurora').ton >= 40);
 });
 

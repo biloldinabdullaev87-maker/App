@@ -29,6 +29,7 @@ import {
 import {
   getEffectiveFilter,
   isValidUsername,
+  matchesLengthMode,
   matchesPersonalFilter,
   normalizeFilterMask,
   normalizeFilterPrefix,
@@ -39,9 +40,19 @@ import {
   buildWatchButton,
   formatDateRu,
   formatGemCardText,
+  formatRichMessageHtml,
   normalizeQuery,
   toBoldItalicHtml,
 } from './src/bot/formatter.ts';
+import { generateAiChatReply } from './src/bot/ai-assistant.ts';
+import {
+  findSimilarTrackedHandles,
+  recordFragmentPriceSnapshot,
+} from './src/bot/fragment-tracker.ts';
+import {
+  detectBotLanguage,
+  formatFragmentDropAlertMessage,
+} from './src/bot/i18n.ts';
 import { checkSingleUsername, runGemSearch } from './src/bot/finder/search.ts';
 import { createInitialStore } from './src/bot/seed.ts';
 import { generateStandaloneBotScript } from './src/bot/standaloneTemplate.ts';
@@ -58,6 +69,7 @@ import type {
   PersonalFilterConfig,
   TariffPlan,
   UsernameCheckRecord,
+  UsernameLengthMode,
   UsernamePattern,
   WatchlistEntry,
 } from './src/bot/types.ts';
@@ -104,7 +116,7 @@ async function notifyGrantedUser(user: BotUser | null | undefined): Promise<void
   ].join('\n');
   await sendWithOptionalEffect(
     user.telegramId,
-    toBoldItalicHtml(msgText),
+    formatRichMessageHtml(msgText),
     [
       [
         { text: '🔎 Найти юзы', callbackData: 'cmd:find' },
@@ -127,8 +139,23 @@ function loadStore(): BotStoreData {
         parsed.processedUpdates ??= [];
         parsed.watchlist ??= [];
         parsed.cryptoInvoices ??= [];
+        parsed.fragmentPriceHistory ??= {};
+        parsed.fragmentAlerts ??= [];
+        if (Object.keys(parsed.fragmentPriceHistory).length === 0) {
+          const seeded = createInitialStore();
+          parsed.fragmentPriceHistory = seeded.fragmentPriceHistory ?? {};
+          if (parsed.fragmentAlerts.length === 0) {
+            parsed.fragmentAlerts = seeded.fragmentAlerts ?? [];
+          }
+          if (parsed.watchlist.length === 0) {
+            parsed.watchlist = seeded.watchlist ?? [];
+          }
+          saveStore(parsed);
+        }
         parsed.settings.autoEnabled ??= false;
         parsed.settings.autoIntervalMinutes ??= 10;
+        parsed.settings.aiChatEnabled ??= true;
+        parsed.settings.aiReplyInGroups ??= true;
         const hadAutoTrialField =
           typeof parsed.settings.autoTrialHours === 'number';
         parsed.settings.autoTrialHours ??= 0;
@@ -141,6 +168,7 @@ function loadStore(): BotStoreData {
             u.renewalReminderSentForExpiry ??= null;
             u.trialClaimed ??= false;
             u.personalFilter ??= { ...DEFAULT_PERSONAL_FILTER };
+            u.personalFilter.lengthMode ??= 'any';
           }
         }
         if (Array.isArray(parsed.tariffs)) {
@@ -183,6 +211,10 @@ function loadStore(): BotStoreData {
               '(25 ⭐ / нед · 150 ⭐ / мес)',
             );
           }
+          migrated = true;
+        }
+        if (parsed.settings.botName === 'Five Letter Gem Hunter · PayBot') {
+          parsed.settings.botName = 'Gem Hunter · 5–8 букв & ИИ';
           migrated = true;
         }
         if (migrated) {
@@ -614,6 +646,16 @@ async function runWatchlistChecks(opts?: {
         store = upsertUsernameChecks(store, recordsFromSearch([res]));
       }
 
+      const fragOutcome =
+        'fragmentPriceTon' in res && typeof res.fragmentPriceTon === 'number'
+          ? recordFragmentPriceSnapshot(store, {
+              username: item.username,
+              priceTon: res.fragmentPriceTon,
+              status: res.status,
+            })
+          : { store, alert: null, similarMatches: [] };
+      store = fragOutcome.store;
+
       const prevStatus = item.lastStatus;
       const nowIso = new Date().toISOString();
       const becameHot =
@@ -623,8 +665,9 @@ async function runWatchlistChecks(opts?: {
           prevStatus !== res.status ||
           !item.notifiedAt);
 
+      const updatedWatch = (store.watchlist ?? []).find((w) => w.id === item.id);
       const updatedEntry: WatchlistEntry = {
-        ...item,
+        ...(updatedWatch || item),
         lastStatus: res.status,
         lastCheckedAt: nowIso,
         notifiedAt: becameHot ? nowIso : item.notifiedAt,
@@ -641,6 +684,32 @@ async function runWatchlistChecks(opts?: {
         status: res.status,
         note: res.note,
       });
+
+      if (fragOutcome.alert && opts?.notifyTelegram && BOT_TOKEN && !isSyntheticSeedId(item.ownerTelegramId)) {
+        const ownerUser = store.users.find((u) => u.telegramId === item.ownerTelegramId);
+        const ownerLang = ownerUser?.lang === 'en' ? 'en' : 'ru';
+        const dropText = formatFragmentDropAlertMessage({
+          lang: ownerLang,
+          username: fragOutcome.alert.username,
+          previousPriceTon: fragOutcome.alert.previousPriceTon,
+          currentPriceTon: fragOutcome.alert.currentPriceTon,
+          dropPercent: fragOutcome.alert.dropPercent,
+          similarTo: fragOutcome.alert.similarTo,
+        });
+        await sendWithOptionalEffect(
+          item.ownerTelegramId,
+          formatRichMessageHtml(dropText),
+          [
+            [
+              {
+                text: ownerLang === 'en' ? '🟣 Open Fragment' : '🟣 Открыть Fragment',
+                url: `https://fragment.com/username/${item.username}`,
+              },
+            ],
+          ],
+          true,
+        );
+      }
 
       if (becameHot && (res.status === 'free' || res.status === 'fragment')) {
         alerts.push({ entry: updatedEntry, status: res.status });
@@ -675,7 +744,7 @@ async function runWatchlistChecks(opts?: {
                 ];
           await sendWithOptionalEffect(
             item.ownerTelegramId,
-            toBoldItalicHtml(alertText),
+            formatRichMessageHtml(alertText),
             buttons,
             true,
           );
@@ -724,9 +793,23 @@ function recordsFromSearch(
     status: 'free' | 'taken' | 'fragment' | 'locked';
     confirmed: boolean;
     note: string;
+    fragmentPriceTon?: number | null;
   }[],
 ): UsernameCheckRecord[] {
   const nowIso = new Date().toISOString();
+  for (const r of results) {
+    if (
+      r.status === 'fragment' &&
+      typeof r.fragmentPriceTon === 'number' &&
+      r.fragmentPriceTon > 0
+    ) {
+      store = recordFragmentPriceSnapshot(store, {
+        username: r.username,
+        priceTon: r.fragmentPriceTon,
+        status: 'fragment',
+      }).store;
+    }
+  }
   return results.map((r) => ({
     username: r.username,
     estimateTon: r.ton,
@@ -735,6 +818,7 @@ function recordsFromSearch(
     confirmed: r.confirmed,
     skipped: false,
     note: r.note,
+    fragmentPriceTon: r.fragmentPriceTon ?? null,
     checkedAt: nowIso,
   }));
 }
@@ -796,7 +880,7 @@ async function executeTelegramActions(
       const text = saved.alreadySaved
         ? `✅ @${saved.record.username} уже сохранён: ${saved.record.link}`
         : `✅ @${saved.record.username} сохранён в подборку: ${saved.record.link}`;
-      const html = toBoldItalicHtml(text);
+      const html = formatRichMessageHtml(text);
 
       if (opts.sourceMessageId && action.editMessage) {
         await callTelegramApi('editMessageText', {
@@ -851,7 +935,7 @@ async function executeTelegramActions(
         }
 
         const cardText = formatGemCardText(res);
-        const cardHtml = toBoldItalicHtml(cardText);
+        const cardHtml = formatRichMessageHtml(cardText);
         const buttons =
           res.status === 'free'
             ? buildGemButtons(res.username)
@@ -943,6 +1027,7 @@ async function executeTelegramActions(
           minTon: action.minTon,
           wordsOnly: action.wordsOnly,
           pattern: action.pattern,
+          lengthMode: action.lengthMode,
           prefix: action.prefix,
           mask: action.mask,
           knownUsernames: buildKnownSet(),
@@ -963,7 +1048,7 @@ async function executeTelegramActions(
         if (outcome.warning) {
           await sendWithOptionalEffect(
             chatId,
-            toBoldItalicHtml(outcome.warning),
+            formatRichMessageHtml(outcome.warning),
             undefined,
             false,
           );
@@ -980,7 +1065,7 @@ async function executeTelegramActions(
             const cardText = formatGemCardText(item);
             await sendWithOptionalEffect(
               chatId,
-              toBoldItalicHtml(cardText),
+              formatRichMessageHtml(cardText),
               buildGemButtons(item.username),
               Boolean(opts.isPrivateChat),
             );
@@ -1143,7 +1228,7 @@ async function executeTelegramActions(
           : [[{ text: '🎯 Список слежки', callbackData: 'cmd:watchlist' }]];
         await sendWithOptionalEffect(
           chatId,
-          toBoldItalicHtml(
+          formatRichMessageHtml(
             `🎯 Проверка снайпера завершена\n━━━━━━━━━━\n${lines.join('\n')}${alertNote}`,
           ),
           hotButtons,
@@ -1166,7 +1251,7 @@ async function executeTelegramActions(
         ].join('\n');
         await sendWithOptionalEffect(
           chatId,
-          toBoldItalicHtml(txt),
+          formatRichMessageHtml(txt),
           [
             [{ text: `💎 Оплатить ${created.record.amountUsdt} USDT`, url: created.record.payUrl }],
             [{ text: '🔄 Проверить оплату', callbackData: `ccheck:${created.record.invoiceId}` }],
@@ -1183,14 +1268,14 @@ async function executeTelegramActions(
       } else if (verified.ok && verified.alreadyPaid) {
         await sendWithOptionalEffect(
           chatId,
-          toBoldItalicHtml('✅ Этот счёт уже оплачен, подписка активна!'),
+          formatRichMessageHtml('✅ Этот счёт уже оплачен, подписка активна!'),
           [[{ text: '🔎 Найти юзы', callbackData: 'cmd:find' }]],
           false,
         );
       } else {
         await sendWithOptionalEffect(
           chatId,
-          toBoldItalicHtml(
+          formatRichMessageHtml(
             '⏳ Оплата по счёту ещё не поступила. Оплатите в @CryptoBot и нажмите «Проверить оплату» через 10 секунд.',
           ),
           verified.record?.payUrl
@@ -1202,6 +1287,24 @@ async function executeTelegramActions(
           false,
         );
       }
+    } else if (action.type === 'ai_chat_reply') {
+      await callTelegramApi('sendChatAction', {
+        chat_id: chatId,
+        action: 'typing',
+      });
+      const aiOutcome = await generateAiChatReply({
+        text: action.userText,
+        botName: store.settings.botName,
+        username: action.username,
+        minTon: store.settings.minTon,
+        freeCount: store.checks.filter((c) => c.status === 'free' && !c.skipped).length,
+      });
+      await sendWithOptionalEffect(
+        chatId,
+        formatRichMessageHtml(aiOutcome.reply),
+        undefined,
+        false,
+      );
     }
   }
 }
@@ -1211,13 +1314,16 @@ interface TelegramUpdate {
   message?: {
     message_id?: number;
     chat: { id: number | string; type?: string };
-    from?: { id: number; username?: string; first_name?: string };
+    from?: { id: number; username?: string; first_name?: string; language_code?: string };
     text?: string;
+    reply_to_message?: {
+      from?: { is_bot?: boolean; username?: string };
+    };
     successful_payment?: { invoice_payload: string };
   };
   callback_query?: {
     id: string;
-    from: { id: number; username?: string; first_name?: string };
+    from: { id: number; username?: string; first_name?: string; language_code?: string };
     data?: string;
     message?: {
       message_id?: number;
@@ -1279,6 +1385,7 @@ async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
       telegramId: String(from.id),
       username: from.username || `user_${from.id}`,
       firstName: from.first_name || 'Пользователь',
+      languageCode: from.language_code,
       callbackData: cbData,
       adminIds: ADMIN_IDS,
       miniAppUrl: publicMiniApp || undefined,
@@ -1297,12 +1404,38 @@ async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
 
   if (update.message?.text && update.message.from) {
     const from = update.message.from;
+    let rawText = update.message.text.trim();
+    const chatType = update.message.chat.type || 'private';
+    const isGroup = chatType === 'group' || chatType === 'supergroup';
+
+    if (isGroup && !rawText.startsWith('/')) {
+      if (store.settings.aiChatEnabled === false || store.settings.aiReplyInGroups === false) {
+        return;
+      }
+      const botMention = tgStatus.botUsername
+        ? `@${tgStatus.botUsername.toLowerCase()}`
+        : '';
+      const low = rawText.toLowerCase();
+      const repliedToBot = Boolean(update.message.reply_to_message?.from?.is_bot);
+      const mentionedBot = botMention ? low.includes(botMention) : false;
+      const prefixed = low.startsWith('?') || low.startsWith('бот ') || low.startsWith('ии ');
+      if (!repliedToBot && !mentionedBot && !prefixed) {
+        return;
+      }
+      if (mentionedBot && tgStatus.botUsername) {
+        rawText = rawText
+          .replace(new RegExp(`@${tgStatus.botUsername}`, 'ig'), '')
+          .trim();
+      }
+    }
+
     const publicMiniApp = resolvePublicMiniAppUrl();
     const result = processBotInput(store, {
       telegramId: String(from.id),
       username: from.username || `user_${from.id}`,
       firstName: from.first_name || 'Пользователь',
-      text: update.message.text,
+      languageCode: from.language_code,
+      text: rawText,
       adminIds: ADMIN_IDS,
       miniAppUrl: publicMiniApp || undefined,
       botUsername: tgStatus.botUsername || undefined,
@@ -1312,7 +1445,7 @@ async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
     saveStore(store);
     await executeTelegramActions(update.message.chat.id, result.actions, {
       telegramId: String(from.id),
-      isPrivateChat: update.message.chat.type === 'private',
+      isPrivateChat: chatType === 'private',
     });
   }
 }
@@ -1400,14 +1533,14 @@ async function runBackgroundAutoSearchTick(): Promise<void> {
         notifiedIds.add(u.telegramId);
         await sendWithOptionalEffect(
           u.telegramId,
-          toBoldItalicHtml('🎯 Автопоиск нашёл юзы по вашему фильтру:'),
+          formatRichMessageHtml('🎯 Автопоиск нашёл юзы по вашему фильтру:'),
           undefined,
           false,
         );
         for (const item of matchingGems) {
           await sendWithOptionalEffect(
             u.telegramId,
-            toBoldItalicHtml(formatGemCardText(item)),
+            formatRichMessageHtml(formatGemCardText(item)),
             buildGemButtons(item.username),
             true,
           );
@@ -1425,14 +1558,14 @@ async function runBackgroundAutoSearchTick(): Promise<void> {
         if (adminMatches.length === 0) continue;
         await sendWithOptionalEffect(
           adminId,
-          toBoldItalicHtml('🤖 Фоновый поиск нашёл:'),
+          formatRichMessageHtml('🤖 Фоновый поиск нашёл:'),
           undefined,
           false,
         );
         for (const item of adminMatches) {
           await sendWithOptionalEffect(
             adminId,
-            toBoldItalicHtml(formatGemCardText(item)),
+            formatRichMessageHtml(formatGemCardText(item)),
             buildGemButtons(item.username),
             true,
           );
@@ -1460,12 +1593,13 @@ async function startTelegramBotIfConfigured(): Promise<void> {
 
     await callTelegramApi('setMyCommands', {
       commands: [
-        { command: 'find', description: 'Найти свободные юзы (5 букв)' },
-        { command: 'check', description: 'Проверить один юз' },
+        { command: 'find', description: 'Найти дорогие юзы (5–8 букв)' },
+        { command: 'check', description: 'Проверить один юз (5–8 букв)' },
+        { command: 'ask', description: 'Спросить ИИ в чате' },
         { command: 'watch', description: 'Снайпер занятого юза' },
         { command: 'watchlist', description: 'Мои отслеживаемые юзы' },
         { command: 'export', description: 'Скачать пачку в .txt' },
-        { command: 'filters', description: 'Умные маски и фильтры' },
+        { command: 'filters', description: 'Длина, умные маски и фильтры' },
         { command: 'ref', description: 'Рефералка (+3 дня за друга)' },
         { command: 'save', description: 'Сохранить юз' },
         { command: 'saved', description: 'Сохранённые юзы' },
@@ -1563,6 +1697,15 @@ async function createServer(): Promise<void> {
     }),
   );
 
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      botUsername: tgStatus.botUsername,
+      aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      uptimeSec: Math.floor(process.uptime()),
+    });
+  });
+
   app.get('/api/bot/state', (_req, res) => {
     res.json({ store, status: tgStatus });
   });
@@ -1611,6 +1754,12 @@ async function createServer(): Promise<void> {
         ...(typeof body.autoIntervalMinutes === 'number' &&
         [1, 5, 10, 30, 60].includes(body.autoIntervalMinutes)
           ? { autoIntervalMinutes: body.autoIntervalMinutes }
+          : {}),
+        ...(typeof body.aiChatEnabled === 'boolean'
+          ? { aiChatEnabled: body.aiChatEnabled }
+          : {}),
+        ...(typeof body.aiReplyInGroups === 'boolean'
+          ? { aiReplyInGroups: body.aiReplyInGroups }
           : {}),
         ...(typeof body.miniAppUrl === 'string'
           ? { miniAppUrl: body.miniAppUrl.trim() }
@@ -2010,7 +2159,7 @@ async function createServer(): Promise<void> {
             {
               type: 'send_message',
               text: msg,
-              html: toBoldItalicHtml(msg),
+              html: formatRichMessageHtml(msg),
               parseMode: 'HTML',
             },
           ],
@@ -2046,7 +2195,7 @@ async function createServer(): Promise<void> {
         resolvedActions.push({
           type: action.editMessage ? 'edit_message' : 'send_message',
           text: msg,
-          html: toBoldItalicHtml(msg),
+          html: formatRichMessageHtml(msg),
           parseMode: 'HTML',
         });
       } else if (action.type === 'watch_check_now') {
@@ -2065,7 +2214,7 @@ async function createServer(): Promise<void> {
         resolvedActions.push({
           type: 'send_message',
           text: msg,
-          html: toBoldItalicHtml(msg),
+          html: formatRichMessageHtml(msg),
           parseMode: 'HTML',
           buttons: [[{ text: '🎯 Список слежки', callbackData: 'cmd:watchlist' }]],
         });
@@ -2100,7 +2249,7 @@ async function createServer(): Promise<void> {
         resolvedActions.push({
           type: 'send_message',
           text: msg,
-          html: toBoldItalicHtml(msg),
+          html: formatRichMessageHtml(msg),
           parseMode: 'HTML',
           buttons,
         });
@@ -2115,10 +2264,24 @@ async function createServer(): Promise<void> {
           resolvedActions.push({
             type: 'send_message',
             text: msg,
-            html: toBoldItalicHtml(msg),
+            html: formatRichMessageHtml(msg),
             parseMode: 'HTML',
           });
         }
+      } else if (action.type === 'ai_chat_reply') {
+        const aiOutcome = await generateAiChatReply({
+          text: action.userText,
+          botName: store.settings.botName,
+          username: action.username,
+          minTon: store.settings.minTon,
+          freeCount: store.checks.filter((c) => c.status === 'free' && !c.skipped).length,
+        });
+        resolvedActions.push({
+          type: 'send_message',
+          text: aiOutcome.reply,
+          html: formatRichMessageHtml(aiOutcome.reply),
+          parseMode: 'HTML',
+        });
       } else {
         resolvedActions.push(action);
       }
@@ -2154,7 +2317,7 @@ async function createServer(): Promise<void> {
       buttons.push([{ text: '💳 Продлить подписку', callbackData: 'cmd:buy' }]);
     }
     const text = `📢 Новости бота\n━━━━━━━━━━\n${msg}`;
-    const html = toBoldItalicHtml(text);
+    const html = formatRichMessageHtml(text);
 
     let sentCount = 0;
     let skippedDemoCount = 0;
@@ -2186,6 +2349,7 @@ async function createServer(): Promise<void> {
       minTon?: number;
       wordsOnly?: boolean;
       pattern?: UsernamePattern;
+      lengthMode?: UsernameLengthMode;
       prefix?: string;
       mask?: string;
     };
@@ -2194,6 +2358,7 @@ async function createServer(): Promise<void> {
         minTon: body.minTon ?? store.settings.minTon,
         wordsOnly: body.wordsOnly ?? store.settings.wordsOnly,
         pattern: body.pattern,
+        lengthMode: body.lengthMode,
         prefix: body.prefix,
         mask: body.mask,
         knownUsernames: buildKnownSet(),
@@ -2214,7 +2379,7 @@ async function createServer(): Promise<void> {
           confirmed: item.confirmed,
           note: item.note,
           text: cardText,
-          html: toBoldItalicHtml(cardText),
+          html: formatRichMessageHtml(cardText),
           buttons: buildGemButtons(item.username),
         };
       });
@@ -2255,7 +2420,7 @@ async function createServer(): Promise<void> {
       res.json({
         store,
         text,
-        html: toBoldItalicHtml(text),
+        html: formatRichMessageHtml(text),
         buttons:
           result.status === 'free'
             ? buildGemButtons(result.username)
@@ -2267,7 +2432,7 @@ async function createServer(): Promise<void> {
       res.json({
         store,
         text: `Не удалось проверить @${clean} на Fragment/t.me (проверьте сеть).`,
-        html: toBoldItalicHtml(
+        html: formatRichMessageHtml(
           `Не удалось проверить @${clean} на Fragment/t.me (проверьте сеть).`,
         ),
       });
@@ -2377,6 +2542,78 @@ async function createServer(): Promise<void> {
     const isAdmin = user.role === 'admin';
     const personalFilter = ensurePersonalFilter(user);
     const effectiveFilter = getEffectiveFilter(store.settings, personalFilter);
+    const historyMap = store.fragmentPriceHistory ?? {};
+    const fragmentTracker = Object.entries(historyMap)
+      .map(([uname, history]) => {
+        const sorted = [...history].sort((a, b) =>
+          a.recordedAt.localeCompare(b.recordedAt),
+        );
+        const latest = sorted[sorted.length - 1];
+        const first = sorted[0];
+        const minTon =
+          sorted.length > 0
+            ? Math.min(...sorted.map((p) => p.priceTon))
+            : null;
+        const dropPercent =
+          first && latest && latest.priceTon < first.priceTon
+            ? Math.round(((first.priceTon - latest.priceTon) / first.priceTon) * 100)
+            : 0;
+        return {
+          username: uname,
+          currentPriceTon: latest?.priceTon ?? null,
+          previousPriceTon: first?.priceTon ?? null,
+          minPriceTon: minTon,
+          dropPercent,
+          status: latest?.status ?? 'fragment',
+          history: sorted,
+          similarHandles: findSimilarTrackedHandles(store, uname),
+        };
+      })
+      .sort((a, b) => b.dropPercent - a.dropPercent || (a.currentPriceTon ?? 0) - (b.currentPriceTon ?? 0))
+      .slice(0, 16);
+
+    const userSearches = (store.logs || []).filter(l => l.telegramId === user.telegramId);
+    const userInvoices = (store.cryptoInvoices || []).filter(i => i.telegramId === user.telegramId);
+    const transactions = [
+      ...userSearches.slice(0, 10).map(l => ({
+        id: l.id,
+        title: `Поиск: ${l.query}`,
+        amount: `${l.foundCount} гем.`,
+        date: l.timestamp.slice(0, 10),
+        status: 'success' as const,
+      })),
+      ...userInvoices.map(i => ({
+        id: i.invoiceId,
+        title: `Счёт @CryptoBot`,
+        amount: `${i.amountUsdt} USDT`,
+        date: i.createdAt.slice(0, 10),
+        status: (i.status === 'paid' ? 'success' : 'pending') as 'success' | 'pending' | 'failed',
+      })),
+    ];
+    const xp = (user.totalSearches || 0) * 20 + (user.referralCount || 0) * 100 + (user.starsSpent > 0 ? 500 : 100);
+    const level = Math.floor(xp / 300) + 1;
+    const achievements = [
+      { id: 'ach_1', title: 'Novice Hunter', description: 'Run your first gem search', unlocked: (user.totalSearches || 0) > 0 },
+      { id: 'ach_2', title: 'PRO Subscriber', description: 'Activate a weekly or monthly subscription', unlocked: activeSub },
+      { id: 'ach_3', title: 'Referral Master', description: 'Invite at least one friend', unlocked: (user.referralCount || 0) > 0 },
+    ];
+
+    const leaderboard = store.users
+      .map((u) => {
+        const uXp = (u.totalSearches || 0) * 20 + (u.referralCount || 0) * 100 + (u.starsSpent > 0 ? 500 : 100);
+        const uLevel = Math.floor(uXp / 300) + 1;
+        return {
+          telegramId: u.telegramId,
+          username: u.username,
+          firstName: u.firstName,
+          xp: uXp,
+          level: uLevel,
+          searches: u.totalSearches || 0,
+        };
+      })
+      .sort((a, b) => b.xp - a.xp)
+      .slice(0, 15);
+
     return {
       botName: store.settings.botName,
       botUsername: tgStatus.botUsername || 'Rareusersfindbot',
@@ -2386,18 +2623,26 @@ async function createServer(): Promise<void> {
         username: user.username,
         firstName: user.firstName,
         role: user.role,
+        lang: user.lang || detectBotLanguage(),
         activeSubscription: activeSub,
         remainingDays: getRemainingDays(user),
         subscriptionExpiresAt: user.subscriptionExpiresAt,
         activePlanName: user.activePlanName,
         freeSearchesLeft: user.freeSearchesLeft,
         totalSearches: user.totalSearches,
+        xp,
+        level,
+        achievements,
       },
+      transactions,
+      leaderboard,
       personalFilter,
       effectiveFilter,
       watchlist: (store.watchlist ?? []).filter(
         (w) => w.ownerTelegramId === user.telegramId,
       ),
+      fragmentTracker,
+      fragmentAlerts: (store.fragmentAlerts ?? []).slice(0, 10),
       referral: {
         link: buildReferralLink(
           user.telegramId,
@@ -2458,8 +2703,11 @@ async function createServer(): Promise<void> {
     }
     const body = req.body as Partial<PersonalFilterConfig> & { reset?: boolean };
     const { user, verifiedTelegram } = resolved;
+    if (body.lang === 'ru' || body.lang === 'en') {
+      user.lang = body.lang;
+    }
     if (body.reset) {
-      user.personalFilter = { ...DEFAULT_PERSONAL_FILTER };
+      user.personalFilter = { ...DEFAULT_PERSONAL_FILTER, lang: user.lang };
     } else {
       const current = ensurePersonalFilter(user);
       const nextPattern: UsernamePattern =
@@ -2469,6 +2717,10 @@ async function createServer(): Promise<void> {
         )
           ? body.pattern
           : current.pattern;
+      const nextLengthMode: UsernameLengthMode =
+        body.lengthMode && ['any', '5', '6', '7_8'].includes(body.lengthMode)
+          ? body.lengthMode
+          : current.lengthMode || 'any';
       user.personalFilter = {
         minTon:
           body.minTon === null
@@ -2483,6 +2735,7 @@ async function createServer(): Promise<void> {
               ? body.wordsOnly
               : current.wordsOnly,
         pattern: nextPattern,
+        lengthMode: nextLengthMode,
         prefix:
           typeof body.prefix === 'string'
             ? normalizeFilterPrefix(body.prefix)
@@ -2495,6 +2748,10 @@ async function createServer(): Promise<void> {
           typeof body.notifyOnFind === 'boolean'
             ? body.notifyOnFind
             : current.notifyOnFind,
+        lang:
+          body.lang === 'ru' || body.lang === 'en'
+            ? body.lang
+            : current.lang ?? user.lang,
       };
     }
     saveStore(store);
@@ -2528,6 +2785,7 @@ async function createServer(): Promise<void> {
         minTon: eff.minTon,
         wordsOnly: eff.wordsOnly,
         pattern: eff.pattern,
+        lengthMode: eff.lengthMode,
         prefix: eff.prefix,
         mask: eff.mask,
         knownUsernames: buildKnownSet(),
@@ -2547,8 +2805,8 @@ async function createServer(): Promise<void> {
         telegramId: user.telegramId,
         username: user.username,
         query:
-          eff.mask || eff.prefix || eff.pattern !== 'any'
-            ? `Mini App /find (${eff.pattern}${eff.mask ? `:${eff.mask}` : eff.prefix ? `:${eff.prefix}` : ''})`
+          eff.mask || eff.prefix || eff.pattern !== 'any' || eff.lengthMode !== 'any'
+            ? `Mini App /find (${eff.lengthMode}:${eff.pattern}${eff.mask ? `:${eff.mask}` : eff.prefix ? `:${eff.prefix}` : ''})`
             : 'Mini App /find',
         foundCount: outcome.found.length,
         accessType:
@@ -2586,7 +2844,7 @@ async function createServer(): Promise<void> {
     if (!isValidUsername(clean)) {
       res
         .status(400)
-        .json({ error: 'Укажите ровно 5 латинских букв без цифр (напр. belto)' });
+        .json({ error: 'Укажите от 5 до 8 латинских букв без цифр (напр. belto или aurora)' });
       return;
     }
     const isSub = hasActiveSubscription(user);
@@ -2952,7 +3210,7 @@ async function createServer(): Promise<void> {
         ? body.audience
         : 'all';
     const targets = selectBroadcastTargets(store, audience);
-    const html = toBoldItalicHtml(`📢 Новости бота\n━━━━━━━━━━\n${msg}`);
+    const html = formatRichMessageHtml(`📢 Новости бота\n━━━━━━━━━━\n${msg}`);
     let sentCount = 0;
     for (const u of targets) {
       if (isSyntheticSeedId(u.telegramId) || !BOT_TOKEN) continue;
@@ -3261,8 +3519,9 @@ async function createServer(): Promise<void> {
     });
   }
 
-  app.listen(3000, '0.0.0.0', () => {
-    console.log('Five Letter Gem Hunter PayBot listening on http://localhost:3000');
+  const listenPort = Number(process.env.PORT) || 3000;
+  app.listen(listenPort, '0.0.0.0', () => {
+    console.log(`Gem Hunter PayBot listening on http://localhost:${listenPort}`);
     void startTelegramBotIfConfigured();
   });
 }

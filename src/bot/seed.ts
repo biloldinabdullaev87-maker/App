@@ -9,7 +9,7 @@ export function createInitialStore(): BotStoreData {
 
   return {
     settings: {
-      botName: 'Five Letter Gem Hunter · PayBot',
+      botName: 'Gem Hunter · 5–8 букв & ИИ',
       paywallEnabled: true,
       freeTrialSearches: 1,
       autoTrialHours: 0,
@@ -18,16 +18,18 @@ export function createInitialStore(): BotStoreData {
       wordsOnly: false,
       autoEnabled: false,
       autoIntervalMinutes: 10,
+      aiChatEnabled: true,
+      aiReplyInGroups: true,
       texts: {
         welcome:
-          '✨ Five Letter Gem Hunter — поиск свободных 5-буквенных юзернеймов без цифр и без Fragment.\n━━━━━━━━━━\n🔎 /find — найти пачку свободных юзов\n🔍 /check слово — проверить один юз\n🎯 /watch слово — снайпер (уведомит, когда юз освободится)\n🎭 /filters — умные маски (k*m*t, -io) и пуши\n📄 /export — скачать найденную пачку файлом\n🤝 /ref — пригласить друга (+3 дня бонусом)\n💎 /save слово — сохранить юз в подборку\n📱 /app — открыть Mini App\n💳 /buy — подписка (Stars ⭐ или @CryptoBot USDT/TON)\n❓ /help — все команды',
+          '✨ Gem Hunter — поиск редких и дорогих юзернеймов (5–8 букв) без цифр и Fragment + встроенный ИИ-собеседник.\n━━━━━━━━━━\n🔎 /find — найти пачку красивых свободных юзов\n🔍 /check слово — проверить юз (5–8 букв)\n🎯 /watch слово — снайпер (уведомит, когда юз освободится)\n🎭 /filters — длина (5–8 букв), маски (-lux, k*m*t) и пуши\n🤖 /ask вопрос — спросить ИИ о чём угодно (кроме кода и запрещённых тем)\n📄 /export — скачать подборку .txt файлом\n🤝 /ref — пригласить друга (+3 дня бонусом)\n💎 /save слово — сохранить юз в подборку\n📱 /app — открыть Mini App (Тёмная/Белая тема)\n💳 /buy — подписка (Stars ⭐ или @CryptoBot USDT/TON)\n❓ /help — все команды',
         searching: 'Ищу, это займёт до 20 секунд…',
         notFound: 'не найдено в пачке',
         foundHeader: 'Найдено в пачке:',
         paywall:
           'Доступ к поиску по пачке платный — от 25 ⭐ (~0.5 USDT) за неделю или 150 ⭐ (~3 USDT) в месяц. Оплатите в Stars или крипте (@CryptoBot), пригласите друга (/ref) или введите ключ: /activate КЛЮЧ',
         help:
-          'Команды бота:\n🔎 /find — найти свободные юзы (или /find слово)\n🔍 /check слово — проверить один 5-буквенный юз\n🎯 /watch слово — следить за занятым юзом (Снайпер)\n👀 /watchlist — список отслеживаемых юзов\n🎭 /filters [маска] — умные маски (k*m*t, -io), двойные буквы\n📄 /export — выгрузить свободные и сохранённые юзы .txt\n🤝 /ref — реферальная ссылка (+3 дня за друга)\n💎 /save слово — сохранить юз\n📦 /saved — сохранённые юзы\n📱 /app — открыть Mini App\n🤖 /auto — включить фоновый поиск\n⏸ /stop — выключить фоновый поиск\n⚙️ /settings — общие настройки бота\n📊 /stats — статистика базы\n💳 /buy — подписка (Stars ⭐ и @CryptoBot USDT/TON)\n🔑 /activate <ключ> — активировать доступ\n👑 /admin — админка выдачи подписок кнопками (админ)\n🎁 /grant @юз [дней] — выдать любую подписку (админ)\n🗝 /genkey <дней> [активаций] — создать ключ (админ)\n📢 /broadcast <текст> — рассылка по базе (админ)\n👤 /profile — статус подписки',
+          'Команды бота:\n🔎 /find — найти дорогие свободные юзы (5–8 букв)\n🔍 /check слово — проверить один юз (5–8 букв)\n🎯 /watch слово — следить за занятым юзом (Снайпер)\n👀 /watchlist — список отслеживаемых юзов\n🎭 /filters [маска] — длина 5–8 букв, маски (-lux, k*m*t)\n🤖 /ask вопрос — бесплатный ИИ-ассистент в чате\n📄 /export — выгрузить свободные и сохранённые юзы .txt\n🤝 /ref — реферальная ссылка (+3 дня за друга)\n💎 /save слово — сохранить юз\n📦 /saved — сохранённые юзы\n📱 /app — открыть Mini App\n🤖 /auto — включить фоновый поиск\n⏸ /stop — выключить фоновый поиск\n⚙️ /settings — общие настройки бота\n📊 /stats — статистика базы\n💳 /buy — подписка (Stars ⭐ и @CryptoBot USDT/TON)\n🔑 /activate <ключ> — активировать доступ\n👑 /admin — админка выдачи подписок кнопками (админ)\n🎁 /grant @юз [дней] — выдать любую подписку (админ)\n🗝 /genkey <дней> [активаций] — создать ключ (админ)\n📢 /broadcast <текст> — рассылка по базе (админ)\n👤 /profile — статус подписки',
         activated:
           'Подписка успешно активирована! Теперь /find, /check, снайпер и умные маски открыты.',
       },
@@ -241,7 +243,65 @@ export function createInitialStore(): BotStoreData {
         timestamp: minusHours(1),
       },
     ],
-    watchlist: [],
+    watchlist: [
+      {
+        id: 'w_seed_velvet',
+        username: 'velvet',
+        ownerTelegramId: '100200301',
+        lastStatus: 'fragment',
+        lastPriceTon: 112,
+        minPriceTon: 112,
+        priceHistory: [
+          { priceTon: 155, status: 'fragment', recordedAt: minusHours(48) },
+          { priceTon: 135, status: 'fragment', recordedAt: minusHours(24) },
+          { priceTon: 112, status: 'fragment', recordedAt: minusHours(2) },
+        ],
+        lastCheckedAt: minusHours(2),
+        notifiedAt: minusHours(2),
+        createdAt: minusHours(48),
+      },
+      {
+        id: 'w_seed_music',
+        username: 'music',
+        ownerTelegramId: '100200301',
+        lastStatus: 'fragment',
+        lastPriceTon: 420,
+        minPriceTon: 410,
+        priceHistory: [
+          { priceTon: 450, status: 'fragment', recordedAt: minusHours(36) },
+          { priceTon: 420, status: 'fragment', recordedAt: minusHours(6) },
+        ],
+        lastCheckedAt: minusHours(6),
+        notifiedAt: null,
+        createdAt: minusHours(36),
+      },
+    ],
     cryptoInvoices: [],
+    fragmentPriceHistory: {
+      velvet: [
+        { priceTon: 155, status: 'fragment', recordedAt: minusHours(48) },
+        { priceTon: 135, status: 'fragment', recordedAt: minusHours(24) },
+        { priceTon: 112, status: 'fragment', recordedAt: minusHours(2) },
+      ],
+      music: [
+        { priceTon: 450, status: 'fragment', recordedAt: minusHours(36) },
+        { priceTon: 420, status: 'fragment', recordedAt: minusHours(6) },
+      ],
+      aurora: [
+        { priceTon: 290, status: 'fragment', recordedAt: minusHours(20) },
+        { priceTon: 245, status: 'fragment', recordedAt: minusHours(4) },
+      ],
+    },
+    fragmentAlerts: [
+      {
+        id: 'falert_seed_velvet',
+        username: 'velvet',
+        previousPriceTon: 135,
+        currentPriceTon: 112,
+        dropPercent: 17,
+        similarTo: 'aurora',
+        recordedAt: minusHours(2),
+      },
+    ],
   };
 }

@@ -101,3 +101,21 @@ export const WORDS: readonly string[] = (
 )
   .trim()
   .split(/\s+/);
+
+// Curated high-value 6-8 letter English, luxury, crypto, and aesthetic brand words
+export const PREMIUM_WORDS: readonly string[] = (
+  'aurora velvet zenith mirage cosmos quartz silver golden luxury oracle legacy empire legend ' +
+  'cipher matrix nebula photon proton vector vertex vortex shadow silent spirit mystic galaxy ' +
+  'cosmic future vision studio agency global invest wealth dollar crypto wallet ledger vaults ' +
+  'castle palace knight dragon falcon apollo hermes athena kronos saturn cobalt chrome carbon ' +
+  'indigo scarlet lounge diamond platinum obsidian titanium stellar horizon solaris ' +
+  'lunaris kinetix quantum elysium odyssey genesis dynasty paragon eclipse radiant crimson ' +
+  'vanguard aether solstice nectar zephyr aurelia caliber monolith veritas sanctum lumina ' +
+  'velora marvel wonder wisdom purity trophy signal beacon anchor harbor summit mirror prism ' +
+  'spark flame frost storm cloud velour glamour empirex royale matrixx studiox agencyx ' +
+  'capital venture emerald sapphire crystal phantom specter galactic kinetic mysticx nexusx'
+)
+  .trim()
+  .split(/\s+/)
+  .filter((w, idx, arr) => /^[a-z]{6,8}$/.test(w) && arr.indexOf(w) === idx);
+

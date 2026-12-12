@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useScroll, useTransform } from 'motion/react';
 import {
   ArrowLeft,
   Ban,
@@ -7,21 +8,28 @@ import {
   Bookmark,
   Check,
   CheckCircle2,
+  ChevronRight,
   Copy,
   Crosshair,
   Download,
   ExternalLink,
+  Gem,
   Gift,
+  Globe,
   KeyRound,
   Megaphone,
+  Moon,
   RefreshCw,
   RotateCcw,
   Search,
   Send,
+  Shield,
   SlidersHorizontal,
   Sparkles,
   Star,
+  Sun,
   Trash2,
+  TrendingDown,
   Users,
 } from 'lucide-react';
 import {
@@ -43,19 +51,57 @@ import {
   sendMiniAppAdminBroadcast,
   skipMiniAppUsername,
   updateMiniAppFilters,
+  type FragmentTrackerItem,
   type MiniAppState,
 } from '../api';
 import type {
+  BotLang,
   BroadcastAudience,
   TariffPlan,
+  UsernameLengthMode,
   UsernamePattern,
 } from '../bot/types';
+import {
+  AnimatedCounter,
+  BottomSheet,
+  FragmentSparkline,
+  IOS_EASE,
+  IOS_SPRING,
+  LiquidSkeleton,
+  triggerTelegramHaptic,
+} from './miniapp/iosMotion';
+import { getMiniAppCopy, resolveInitialMiniAppLang } from './miniapp/miniAppCopy';
+import { AppleSpotlight, type SpotlightResult } from './miniapp/AppleSpotlight';
+
+interface TelegramUserUnsafe {
+  id?: number;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+  language_code?: string;
+  photo_url?: string;
+}
+
+interface TelegramThemeParams {
+  bg_color?: string;
+  secondary_bg_color?: string;
+  text_color?: string;
+  hint_color?: string;
+  button_color?: string;
+  accent_text_color?: string;
+}
 
 interface TelegramWebApp {
   initData?: string;
+  initDataUnsafe?: {
+    user?: TelegramUserUnsafe;
+  };
+  themeParams?: TelegramThemeParams;
   colorScheme?: 'light' | 'dark';
   ready?: () => void;
   expand?: () => void;
+  setHeaderColor?: (color: string) => void;
+  setBottomBarColor?: (color: string) => void;
   openInvoice?: (
     url: string,
     cb?: (status: 'paid' | 'cancelled' | 'failed' | 'pending') => void,
@@ -68,50 +114,131 @@ declare global {
   }
 }
 
-type MiniTab = 'search' | 'free' | 'saved' | 'admin';
+type MiniTab = 'search' | 'free' | 'bids' | 'saved' | 'admin';
 
-function rarityPill(ton: number, isDark: boolean) {
+const THEME_STORAGE_KEY = 'gem_hunter_miniapp_theme';
+const LANG_STORAGE_KEY = 'gem_hunter_miniapp_lang';
+
+type SheetLotPayload =
+  | {
+      kind: 'gem';
+      username: string;
+      ton: number;
+      isWord: boolean;
+      status: 'free' | 'taken' | 'fragment' | 'locked';
+      note: string;
+      tracker?: FragmentTrackerItem | null;
+    }
+  | {
+      kind: 'tracker';
+      tracker: FragmentTrackerItem;
+    };
+
+function rarityBadge(
+  ton: number,
+  isDark: boolean,
+  copy: ReturnType<typeof getMiniAppCopy>,
+) {
   if (ton >= 40) {
     return {
-      label: '🔥 ТОП ГЕМ',
+      label: `🔥 ${copy.rarityTop}`,
       cls: isDark
-        ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-        : 'bg-amber-50 text-amber-800 border-amber-200',
+        ? 'bg-white/[0.12] text-amber-300 border-amber-400/30 backdrop-blur-md'
+        : 'bg-black/[0.05] text-amber-900 border-amber-400/40 backdrop-blur-md',
     };
   }
   if (ton >= 15) {
     return {
-      label: '✨ РЕДКИЙ',
+      label: `✨ ${copy.rarityRare}`,
       cls: isDark
-        ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
-        : 'bg-indigo-50 text-indigo-700 border-indigo-200',
+        ? 'bg-white/[0.10] text-indigo-300 border-indigo-400/30 backdrop-blur-md'
+        : 'bg-black/[0.05] text-indigo-900 border-indigo-400/40 backdrop-blur-md',
     };
   }
   return {
-    label: '💎 ГЕМ',
+    label: `💎 ${copy.rarityGem}`,
     cls: isDark
-      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-      : 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      ? 'bg-white/[0.08] text-emerald-300 border-emerald-400/30 backdrop-blur-md'
+      : 'bg-black/[0.05] text-emerald-900 border-emerald-400/40 backdrop-blur-md',
   };
 }
 
 function isPalindromeWord(u: string): boolean {
-  return u.length === 5 && u[0] === u[4] && u[1] === u[3];
+  return u.length >= 5 && u === [...u].reverse().join('');
 }
 
 export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
   const tgWebApp =
     typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined;
   const initData = tgWebApp?.initData || '';
-  const isDark = tgWebApp?.colorScheme === 'dark';
+  const tgUser = tgWebApp?.initDataUnsafe?.user;
+  const tgTheme = tgWebApp?.themeParams;
+
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'dark' || saved === 'light') return saved;
+    }
+    return tgWebApp?.colorScheme === 'dark' ? 'dark' : 'dark';
+  });
+  const isDark = theme === 'dark';
+
+  const [lang, setLang] = useState<BotLang>(() =>
+    resolveInitialMiniAppLang(tgUser?.language_code),
+  );
+  const copy = useMemo(() => getMiniAppCopy(lang), [lang]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+    try {
+      const bg = isDark ? '#000000' : '#F2F2F7';
+      tgWebApp?.setHeaderColor?.(bg);
+      tgWebApp?.setBottomBarColor?.(bg);
+    } catch {
+      // ignore outside Telegram
+    }
+  }, [theme, isDark, tgWebApp]);
+
+  useEffect(() => {
+    tgWebApp?.ready?.();
+    tgWebApp?.expand?.();
+  }, [tgWebApp]);
 
   const [previewUserId, setPreviewUserId] = useState<string>('100200301');
   const [state, setState] = useState<MiniAppState | null>(null);
   const [activeTab, setActiveTab] = useState<MiniTab>('search');
+  const [paySheetOpen, setPaySheetOpen] = useState(false);
+  const [detailLot, setDetailLot] = useState<SheetLotPayload | null>(null);
+  const [storiesCard, setStoriesCard] = useState<{
+    username: string;
+    ton: number;
+    note: string;
+  } | null>(null);
+  const [spotlightOpen, setSpotlightOpen] = useState(false);
+
+  const handleSpotlightLookup = async (query: string): Promise<SpotlightResult | null> => {
+    try {
+      const res = await runMiniAppCheck(
+        query,
+        initData,
+        initData ? undefined : previewUserId,
+      );
+      setState(res.state);
+      return res.result;
+    } catch {
+      return null;
+    }
+  };
+
   const [checkWord, setCheckWord] = useState('');
   const [keyCode, setKeyCode] = useState('');
   const [prefixInput, setPrefixInput] = useState('');
   const [maskInput, setMaskInput] = useState('');
+  const [copiedGem, setCopiedGem] = useState<string | null>(null);
   const [watchInput, setWatchInput] = useState('');
   const [pendingCrypto, setPendingCrypto] = useState<{
     invoiceId: string;
@@ -129,7 +256,6 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
   const [adminKeyUses, setAdminKeyUses] = useState('1');
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
   const [copiedGenerated, setCopiedGenerated] = useState(false);
-
   const [adminBroadcastText, setAdminBroadcastText] = useState('');
   const [adminBroadcastAud, setAdminBroadcastAud] =
     useState<BroadcastAudience>('all');
@@ -145,10 +271,13 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
     note: string;
   } | null>(null);
 
-  useEffect(() => {
-    tgWebApp?.ready?.();
-    tgWebApp?.expand?.();
-  }, [tgWebApp]);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { scrollY } = useScroll();
+  const heroY = useTransform(scrollY, [0, 140], [0, -14]);
+  const heroScale = useTransform(scrollY, [0, 140], [1, 0.97]);
+  const heroOpacity = useTransform(scrollY, [0, 160], [1, 0.88]);
+
+  const tgAccent = tgTheme?.accent_text_color || tgTheme?.button_color || '#0A84FF';
 
   const loadState = async (overrideUserId?: string) => {
     try {
@@ -159,10 +288,14 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       setState(next);
       setPrefixInput(next.personalFilter?.prefix || '');
       setMaskInput(next.personalFilter?.mask || '');
+      const hasSavedLang =
+        typeof window !== 'undefined' &&
+        Boolean(window.localStorage.getItem(LANG_STORAGE_KEY));
+      if (!hasSavedLang && next.user.lang) {
+        setLang(next.user.lang);
+      }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Не удалось загрузить Mini App',
-      );
+      setError(err instanceof Error ? err.message : 'Failed to load Mini App');
     }
   };
 
@@ -175,6 +308,7 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
     patch: Parameters<typeof updateMiniAppFilters>[0],
   ) => {
     setError(null);
+    triggerTelegramHaptic('light');
     try {
       const res = await updateMiniAppFilters(
         patch,
@@ -186,12 +320,30 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       setMaskInput(res.state.personalFilter?.mask || '');
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Не удалось обновить фильтр',
+        err instanceof Error ? err.message : 'Failed to update filters',
       );
     }
   };
 
+  const toggleLanguage = () => {
+    const nextLang: BotLang = lang === 'ru' ? 'en' : 'ru';
+    triggerTelegramHaptic('light');
+    setLang(nextLang);
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, nextLang);
+    } catch {
+      // ignore
+    }
+    void applyFilterPatch({ lang: nextLang });
+  };
+
+  const toggleTheme = () => {
+    triggerTelegramHaptic('light');
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
   const handleFindPack = async () => {
+    triggerTelegramHaptic('medium');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -202,15 +354,24 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       );
       setState(res.state);
       if (res.found.length > 0) {
-        setNotice(`Найдено свободных юзов: ${res.found.length}`);
+        triggerTelegramHaptic('success');
+        setNotice(
+          lang === 'en'
+            ? `Found available gems: ${res.found.length}`
+            : `Найдено свободных юзов: ${res.found.length}`,
+        );
         setActiveTab('free');
       } else if (res.warning) {
         setNotice(res.warning);
       } else {
-        setNotice(`Проверено ${res.checked} — не найдено в пачке`);
+        setNotice(
+          lang === 'en'
+            ? `Scanned ${res.checked} — none available in batch`
+            : `Проверено ${res.checked} — не найдено в пачке`,
+        );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка поиска');
+      setError(err instanceof Error ? err.message : 'Search error');
     } finally {
       setBusy(false);
     }
@@ -218,6 +379,7 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
 
   const handleCheckOne = async (e: React.FormEvent) => {
     e.preventDefault();
+    triggerTelegramHaptic('light');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -230,13 +392,14 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       setState(res.state);
       setCheckedCard(res.result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка проверки');
+      setError(err instanceof Error ? err.message : 'Check error');
     } finally {
       setBusy(false);
     }
   };
 
   const handleSave = async (username: string) => {
+    triggerTelegramHaptic('success');
     setError(null);
     try {
       const res = await saveMiniAppUsername(
@@ -247,18 +410,17 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       setState(res.state);
       setNotice(
         res.alreadySaved
-          ? `@${username} уже в сохранённых`
-          : `@${username} сохранён в подборку`,
+          ? `@${username} ${lang === 'en' ? 'is already saved' : 'уже в сохранённых'}`
+          : `@${username} ${lang === 'en' ? 'saved!' : 'сохранён в подборку'}`,
       );
-      if (checkedCard?.username === username) {
-        setCheckedCard(null);
-      }
+      if (checkedCard?.username === username) setCheckedCard(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка сохранения');
+      setError(err instanceof Error ? err.message : 'Save error');
     }
   };
 
   const handleSkip = async (username: string) => {
+    triggerTelegramHaptic('light');
     setError(null);
     try {
       const res = await skipMiniAppUsername(
@@ -268,11 +430,12 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       );
       setState(res.state);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка пропуска');
+      setError(err instanceof Error ? err.message : 'Skip error');
     }
   };
 
   const handleLock = async (username: string) => {
+    triggerTelegramHaptic('medium');
     setError(null);
     try {
       const res = await lockMiniAppUsername(
@@ -281,16 +444,19 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
         initData ? undefined : previewUserId,
       );
       setState(res.state);
-      if (checkedCard?.username === username) {
-        setCheckedCard(null);
-      }
-      setNotice(`@${username} отмечен как ограниченный Telegram и скрыт из выдачи`);
+      if (checkedCard?.username === username) setCheckedCard(null);
+      setNotice(
+        lang === 'en'
+          ? `@${username} marked as TG restricted & hidden`
+          : `@${username} отмечен как ограниченный Telegram и скрыт`,
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка отметки');
+      setError(err instanceof Error ? err.message : 'Error');
     }
   };
 
   const handlePayStars = async (tariff?: TariffPlan) => {
+    triggerTelegramHaptic('medium');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -304,26 +470,37 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       if (res.invoiceLink && tgWebApp?.openInvoice) {
         tgWebApp.openInvoice(res.invoiceLink, (status) => {
           if (status === 'paid') {
-            setNotice('Оплата Stars прошла! Подписка активирована.');
+            triggerTelegramHaptic('success');
+            setPaySheetOpen(false);
+            setNotice(
+              lang === 'en'
+                ? 'Telegram Stars paid! Subscription active.'
+                : 'Оплата Stars прошла! Подписка активирована.',
+            );
             void loadState();
           }
         });
       } else if (res.previewPaid && res.state) {
+        triggerTelegramHaptic('success');
         setState(res.state);
+        setPaySheetOpen(false);
         const days = res.tariff?.durationDays || tariff?.durationDays || 30;
         const stars = res.tariff?.starsPrice || tariff?.starsPrice || 150;
         setNotice(
-          `Тестовая оплата ${stars} ⭐ выполнена! Подписка активна на ${days} дн.`,
+          lang === 'en'
+            ? `Test payment ${stars} ⭐ complete! Active for ${days}d.`
+            : `Тестовая оплата ${stars} ⭐ выполнена! Подписка активна на ${days} дн.`,
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось создать счёт');
+      setError(err instanceof Error ? err.message : 'Invoice error');
     } finally {
       setBusy(false);
     }
   };
 
   const handlePayCrypto = async (plan: TariffPlan) => {
+    triggerTelegramHaptic('medium');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -341,13 +518,9 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
         previewMode: res.previewMode,
         planName: plan.name,
       });
-      setNotice(
-        res.invoice.payUrl
-          ? `Счёт @CryptoBot на ${res.invoice.amountUsdt} USDT создан.`
-          : `Тестовый счёт @CryptoBot на ${res.invoice.amountUsdt} USDT создан.`,
-      );
+      setNotice(`${copy.cryptoCreatedToast} ${res.invoice.amountUsdt} USDT`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка @CryptoBot');
+      setError(err instanceof Error ? err.message : '@CryptoBot error');
     } finally {
       setBusy(false);
     }
@@ -355,6 +528,7 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
 
   const handleConfirmCrypto = async (forceSimulatedPaid = false) => {
     if (!pendingCrypto) return;
+    triggerTelegramHaptic('light');
     setBusy(true);
     setError(null);
     try {
@@ -366,19 +540,22 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       );
       setState(res.state);
       if (res.ok) {
+        triggerTelegramHaptic('success');
         setPendingCrypto(null);
-        setNotice('Оплата USDT через @CryptoBot подтверждена! Подписка активна.');
+        setPaySheetOpen(false);
+        setNotice(copy.cryptoPaidToast);
       } else {
-        setNotice('Оплата пока не поступила. Оплатите счёт и нажмите «Проверить».');
+        setNotice(copy.cryptoPendingToast);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка проверки счёта');
+      setError(err instanceof Error ? err.message : 'Check invoice error');
     } finally {
       setBusy(false);
     }
   };
 
   const handleAddWatch = async (username: string) => {
+    triggerTelegramHaptic('light');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -390,19 +567,21 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       );
       setState(res.state);
       setWatchInput('');
+      const clean = username.replace(/^@+/, '').toLowerCase();
       setNotice(
         res.alreadyExists
-          ? `@${username.replace(/^@+/, '').toLowerCase()} уже в снайпере`
-          : `🎯 @${username.replace(/^@+/, '').toLowerCase()} добавлен в снайпер`,
+          ? `@${clean} ${lang === 'en' ? 'already in Sniper' : 'уже в снайпере'}`
+          : `🎯 @${clean} ${lang === 'en' ? 'added to Sniper' : 'добавлен в снайпер'}`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка добавления в снайпер');
+      setError(err instanceof Error ? err.message : 'Watch error');
     } finally {
       setBusy(false);
     }
   };
 
   const handleRemoveWatch = async (username: string) => {
+    triggerTelegramHaptic('light');
     setError(null);
     try {
       const res = await removeMiniAppWatch(
@@ -412,11 +591,12 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       );
       setState(res.state);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка удаления');
+      setError(err instanceof Error ? err.message : 'Remove watch error');
     }
   };
 
   const handleCheckWatchAll = async () => {
+    triggerTelegramHaptic('medium');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -427,10 +607,41 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       );
       setState(res.state);
       setNotice(
-        `Снайпер проверил ${res.checkedCount} юз., горячих: ${res.alertsCount}`,
+        lang === 'en'
+          ? `Sniper scanned ${res.checkedCount} handles, hot alerts: ${res.alertsCount}`
+          : `Снайпер проверил ${res.checkedCount} юз., горячих: ${res.alertsCount}`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка проверки снайпера');
+      setError(err instanceof Error ? err.message : 'Watch scan error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleActivateKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!keyCode.trim()) return;
+    triggerTelegramHaptic('medium');
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await activateMiniAppKey(
+        keyCode.trim(),
+        initData,
+        initData ? undefined : previewUserId,
+      );
+      setState(res.state);
+      if (res.ok) {
+        triggerTelegramHaptic('success');
+        setKeyCode('');
+        setPaySheetOpen(false);
+        setNotice(res.message);
+      } else {
+        setError(res.message);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Key error');
     } finally {
       setBusy(false);
     }
@@ -439,9 +650,14 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
   const handleAdminGrant = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminTarget.trim()) {
-      setError('Укажите @username или Telegram ID');
+      setError(
+        lang === 'en'
+          ? 'Enter @username or Telegram ID'
+          : 'Укажите @username или Telegram ID',
+      );
       return;
     }
+    triggerTelegramHaptic('medium');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -461,9 +677,7 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       setAdminTarget('');
       setAdminPlanName('');
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Ошибка выдачи подписки',
-      );
+      setError(err instanceof Error ? err.message : 'Grant error');
     } finally {
       setBusy(false);
     }
@@ -471,6 +685,7 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
 
   const handleAdminGenKey = async (e: React.FormEvent) => {
     e.preventDefault();
+    triggerTelegramHaptic('medium');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -485,10 +700,12 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       setState(res.state);
       setGeneratedKey(res.key.code);
       setNotice(
-        `Ключ на ${durationDays >= 3650 ? 'навсегда' : `${durationDays} дн.`} создан`,
+        lang === 'en'
+          ? `Key for ${durationDays >= 3650 ? 'lifetime' : `${durationDays}d`} created`
+          : `Ключ на ${durationDays >= 3650 ? 'навсегда' : `${durationDays} дн.`} создан`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка создания ключа');
+      setError(err instanceof Error ? err.message : 'Key generation error');
     } finally {
       setBusy(false);
     }
@@ -497,6 +714,7 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
   const handleAdminBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminBroadcastText.trim()) return;
+    triggerTelegramHaptic('medium');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -509,7 +727,7 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       setNotice(res.message);
       setAdminBroadcastText('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка рассылки');
+      setError(err instanceof Error ? err.message : 'Broadcast error');
     } finally {
       setBusy(false);
     }
@@ -520,6 +738,7 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
     days: number,
     planName?: string,
   ) => {
+    triggerTelegramHaptic('light');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -532,13 +751,14 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
       setState(res.state);
       setNotice(res.message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка продления');
+      setError(err instanceof Error ? err.message : 'Grant error');
     } finally {
       setBusy(false);
     }
   };
 
   const handleAdminRevoke = async (targetId: string) => {
+    triggerTelegramHaptic('medium');
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -549,60 +769,89 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
         initData ? undefined : previewUserId,
       );
       setState(res.state);
-      setNotice('Подписка пользователя отозвана');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка отзыва подписки');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleActivateKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!keyCode.trim()) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await activateMiniAppKey(
-        keyCode.trim(),
-        initData,
-        initData ? undefined : previewUserId,
+      setNotice(
+        lang === 'en' ? 'Subscription revoked' : 'Подписка пользователя отозвана',
       );
-      setState(res.state);
-      if (res.ok) {
-        setKeyCode('');
-        setNotice(res.message);
-      } else {
-        setError(res.message);
-      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка активации ключа');
+      setError(err instanceof Error ? err.message : 'Revoke error');
     } finally {
       setBusy(false);
     }
   };
 
-  const surface = isDark
-    ? 'bg-slate-950 text-slate-100'
-    : 'bg-slate-100/80 text-slate-900';
-  const card = isDark
-    ? 'bg-slate-900/95 border-slate-800 shadow-sm'
-    : 'bg-white border-slate-200/90 shadow-sm';
+  const copyUsername = (username: string) => {
+    triggerTelegramHaptic('light');
+    void navigator.clipboard?.writeText(`@${username}`);
+    setCopiedGem(username);
+    window.setTimeout(
+      () => setCopiedGem((prev) => (prev === username ? null : prev)),
+      1400,
+    );
+  };
+
+  const rootBg = isDark ? 'bg-[#000000] text-white' : 'bg-[#F5F5F7] text-[#111113]';
+  const cardCls = isDark ? 'ios-card-dark' : 'ios-card-light';
+  const mutedCls = isDark ? 'text-white/55' : 'text-black/50';
   const inputCls = isDark
-    ? 'border-slate-700 bg-slate-800/80 text-slate-100 placeholder:text-slate-500'
-    : 'border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400';
-  const muted = isDark ? 'text-slate-400' : 'text-slate-500';
-  const subBtn = isDark
-    ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-    : 'bg-slate-100 text-slate-700 hover:bg-slate-200';
+    ? 'bg-white/[0.06] border-white/[0.12] text-white placeholder:text-white/35 focus:border-white/30 focus:bg-white/[0.09] focus:outline-none backdrop-blur-xl'
+    : 'bg-black/[0.04] border-black/[0.08] text-black placeholder:text-black/40 focus:border-black/25 focus:bg-black/[0.06] focus:outline-none backdrop-blur-xl';
+
+  // APPLE TRANSLUCENT BUTTONS:
+  // Dark Theme: White, but not completely white ("белые, но не полностью")
+  // Light Theme: Dark, but not completely dark ("тёмные, но не полные")
+  const primaryBtnCls = isDark
+    ? 'bg-white/[0.18] hover:bg-white/[0.26] active:bg-white/[0.22] text-white border border-white/[0.22] backdrop-blur-2xl shadow-[0_8px_28px_rgba(255,255,255,0.06)]'
+    : 'bg-black/[0.76] hover:bg-black/[0.86] active:bg-black/[0.80] text-white border border-black/10 backdrop-blur-2xl shadow-[0_8px_24px_rgba(0,0,0,0.12)]';
+
+  const subBtnCls = isDark
+    ? 'bg-white/[0.08] hover:bg-white/[0.14] active:bg-white/[0.11] text-white/90 border border-white/[0.12] backdrop-blur-2xl'
+    : 'bg-black/[0.06] hover:bg-black/[0.10] active:bg-black/[0.08] text-black border border-black/[0.08] backdrop-blur-2xl';
+
+  const activeBtnCls = isDark
+    ? 'bg-white/[0.24] text-white border border-white/[0.30] shadow-[0_4px_20px_rgba(255,255,255,0.08)] backdrop-blur-2xl'
+    : 'bg-black/[0.78] text-white border border-black/15 shadow-[0_4px_16px_rgba(0,0,0,0.12)] backdrop-blur-2xl';
+
+  const positiveBtnCls = isDark
+    ? 'bg-white/[0.18] hover:bg-white/[0.25] text-emerald-300 border border-emerald-400/30 backdrop-blur-2xl'
+    : 'bg-black/[0.75] hover:bg-black/[0.85] text-emerald-300 border border-black/12 backdrop-blur-2xl';
+
+  const dangerBtnCls = isDark
+    ? 'bg-white/[0.08] hover:bg-white/[0.14] text-red-300 border border-red-400/20 backdrop-blur-2xl'
+    : 'bg-black/[0.06] hover:bg-black/[0.10] text-red-600 border border-black/[0.08] backdrop-blur-2xl';
 
   if (!state) {
     return (
       <div
-        className={`min-h-screen ${surface} flex items-center justify-center p-6`}
+        data-theme={theme}
+        className={`ios-miniapp-root min-h-screen ${rootBg} px-4 pt-6 pb-20`}
       >
-        <div className="text-sm font-medium">Загрузка Mini App…</div>
+        <div className="max-w-md lg:max-w-3xl mx-auto space-y-4">
+          <div className={`p-5 ${cardCls} space-y-3`}>
+            <div className="flex items-center gap-3">
+              <div
+                className={`w-12 h-12 rounded-full ios-shimmer ${
+                  isDark ? 'bg-white/10' : 'bg-black/8'
+                }`}
+              />
+              <div className="flex-1 space-y-2">
+                <div
+                  className={`h-4 w-36 rounded-full ios-shimmer ${
+                    isDark ? 'bg-white/10' : 'bg-black/8'
+                  }`}
+                />
+                <div
+                  className={`h-3 w-48 rounded-full ios-shimmer ${
+                    isDark ? 'bg-white/10' : 'bg-black/8'
+                  }`}
+                />
+              </div>
+            </div>
+          </div>
+          <LiquidSkeleton isDark={isDark} rows={3} />
+          <p className={`text-center text-xs font-medium ${mutedCls}`}>
+            {copy.loading}
+          </p>
+        </div>
       </div>
     );
   }
@@ -627,6 +876,7 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
     minTon: state.settings.minTon,
     wordsOnly: state.settings.wordsOnly,
     pattern: 'any' as UsernamePattern,
+    lengthMode: 'any' as UsernameLengthMode,
     prefix: '',
     mask: '',
     notifyOnFind: true,
@@ -635,49 +885,245 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
     minTon: null,
     wordsOnly: null,
     pattern: 'any' as UsernamePattern,
+    lengthMode: 'any' as UsernameLengthMode,
     prefix: '',
     mask: '',
     notifyOnFind: true,
   };
 
+  const trackerItems = state.fragmentTracker || [];
+  const bidAlerts = state.fragmentAlerts || [];
+
+  const displayFirstName =
+    tgUser?.first_name || state.user.firstName || state.user.username;
+  const displayFullName = [tgUser?.first_name, tgUser?.last_name]
+    .filter(Boolean)
+    .join(' ')
+    .trim() || displayFirstName;
+  const avatarInitials = displayFullName.slice(0, 2).toUpperCase();
+
+  const tabItems: {
+    id: MiniTab;
+    label: string;
+    badge?: number;
+    icon: typeof Search;
+  }[] = [
+    { id: 'search', label: copy.tabs.search, icon: Search },
+    {
+      id: 'free',
+      label: copy.tabs.free,
+      badge: state.freeGems.length,
+      icon: Gem,
+    },
+    {
+      id: 'bids',
+      label: copy.tabs.bids,
+      badge: bidAlerts.length || undefined,
+      icon: TrendingDown,
+    },
+    {
+      id: 'saved',
+      label: copy.tabs.saved,
+      badge: state.saved.length,
+      icon: Bookmark,
+    },
+    ...(isAdmin ? [{ id: 'admin' as const, label: copy.tabs.admin, icon: Shield }] : []),
+  ];
+
+  const renderSubscriptionCards = () => (
+    <div className="space-y-3">
+      <div className="space-y-2.5">
+        {tariffsList.map((plan) => {
+          const isPopular = plan.durationDays >= 30;
+          const usdtVal =
+            typeof plan.usdtPrice === 'number' && plan.usdtPrice > 0
+              ? plan.usdtPrice
+              : Math.max(0.5, Number((plan.starsPrice / 50).toFixed(2)));
+          return (
+            <div
+              key={plan.id}
+              className={`rounded-[20px] p-4 border transition-colors ${
+                isPopular
+                  ? isDark
+                    ? 'bg-white/[0.08] border-white/[0.22] shadow-[0_4px_24px_rgba(255,255,255,0.04)]'
+                    : 'bg-black/[0.04] border-black/[0.12] shadow-[0_4px_20px_rgba(0,0,0,0.04)]'
+                  : isDark
+                    ? 'bg-white/[0.04] border-white/[0.1]'
+                    : 'bg-black/[0.02] border-black/[0.06]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <div className="text-sm font-semibold truncate">{plan.name}</div>
+                <span
+                  className={`ios-pill px-2.5 py-0.5 text-[11px] font-mono font-semibold ${
+                    isDark ? 'bg-white/[0.10] text-white/80' : 'bg-black/[0.06] text-black/75'
+                  }`}
+                >
+                  {plan.durationDays} {copy.daysUnit}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handlePayStars(plan)}
+                  className={`ios-btn inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 text-xs font-semibold disabled:opacity-50 whitespace-nowrap border ${
+                    isDark
+                      ? 'bg-white/[0.12] hover:bg-white/[0.18] text-white border-white/20'
+                      : 'bg-black/[0.08] hover:bg-black/[0.14] text-black border-black/10'
+                  }`}
+                >
+                  <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+                  {plan.starsPrice} {copy.payStarsSuffix}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handlePayCrypto(plan)}
+                  className={`ios-btn inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
+                >
+                  💎 {usdtVal} USDT
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {pendingCrypto && (
+        <div
+          className={`p-3.5 rounded-[18px] border space-y-2.5 ${
+            isDark
+              ? 'bg-sky-500/15 border-sky-400/35'
+              : 'bg-sky-50 border-sky-200'
+          }`}
+        >
+          <div className="text-xs font-semibold">
+            @CryptoBot · {pendingCrypto.amountUsdt} USDT ({pendingCrypto.planName})
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {pendingCrypto.payUrl ? (
+              <a
+                href={pendingCrypto.payUrl}
+                target="_blank"
+                rel="noreferrer"
+                className={`ios-btn inline-flex items-center gap-1.5 px-3.5 min-h-[40px] text-xs font-semibold ${primaryBtnCls}`}
+              >
+                {copy.cryptoOpenBot}
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleConfirmCrypto(true)}
+                className={`ios-btn px-3.5 min-h-[40px] text-xs font-semibold disabled:opacity-50 ${primaryBtnCls}`}
+              >
+                💎 {copy.cryptoTestPay} ({pendingCrypto.amountUsdt} USDT)
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleConfirmCrypto(false)}
+              className={`ios-btn px-3.5 min-h-[40px] text-xs font-semibold ${subBtnCls}`}
+            >
+              🔄 {copy.cryptoCheckPay}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <form
+        onSubmit={handleActivateKey}
+        className={`pt-3 border-t flex items-center gap-2 ${
+          isDark ? 'border-white/10' : 'border-black/8'
+        }`}
+      >
+        <label htmlFor="miniapp-key-input" className="sr-only">
+          {copy.keyPlaceholder}
+        </label>
+        <input
+          id="miniapp-key-input"
+          type="text"
+          value={keyCode}
+          onChange={(e) => setKeyCode(e.target.value)}
+          placeholder={copy.keyPlaceholder}
+          className={`ios-btn flex-1 min-w-0 text-xs font-mono uppercase px-3.5 min-h-[44px] border ${inputCls}`}
+        />
+        <button
+          type="submit"
+          disabled={busy || !keyCode.trim()}
+          aria-label={copy.keyActivateBtn}
+          className={`ios-btn inline-flex items-center gap-1.5 px-4 min-h-[44px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${subBtnCls}`}
+        >
+          <KeyRound className="w-3.5 h-3.5" />
+          {copy.keyActivateBtn}
+        </button>
+      </form>
+    </div>
+  );
+
   return (
-    <div className={`min-h-screen ${surface} pb-12 overflow-x-hidden`}>
-      <div className="max-w-md mx-auto px-3.5 pt-3.5 space-y-3.5">
-        {/* Preview bar when opened outside Telegram */}
+    <div
+      ref={scrollRef}
+      data-theme={theme}
+      style={{ '--tg-accent': tgAccent } as React.CSSProperties}
+      className={`ios-miniapp-root relative min-h-screen transition-colors duration-300 ${rootBg} pb-28 overflow-x-hidden`}
+    >
+      {/* Subtle Apple ambient glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 h-72 overflow-hidden"
+      >
+        <div
+          className={`mx-auto max-w-2xl h-full blur-3xl opacity-35 ${
+            isDark
+              ? 'bg-[radial-gradient(ellipse_at_top,_rgba(10,132,255,0.45),_rgba(191,90,242,0.18)_45%,_transparent_75%)]'
+              : 'bg-[radial-gradient(ellipse_at_top,_rgba(0,122,255,0.22),_rgba(94,92,230,0.12)_45%,_transparent_75%)]'
+          }`}
+        />
+      </div>
+
+      <div className="relative z-10 max-w-md lg:max-w-5xl mx-auto px-3.5 sm:px-5 pt-3.5 space-y-3.5">
+        {/* Preview switcher outside Telegram */}
         {!state.verifiedTelegram && (
           <div
-            className={`border rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs ${card}`}
+            className={`px-3.5 py-2 flex items-center justify-between gap-2 text-xs ${cardCls}`}
           >
             {onExitPreview ? (
               <button
                 type="button"
-                onClick={onExitPreview}
-                className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline whitespace-nowrap"
+                onClick={() => {
+                  triggerTelegramHaptic('light');
+                  onExitPreview();
+                }}
+                className="ios-btn inline-flex items-center gap-1 font-semibold px-2 py-1 text-[#0A84FF] whitespace-nowrap"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                Панель
+                {copy.panelBack}
               </button>
             ) : (
-              <span className={muted}>Превью Mini App</span>
+              <span className={`font-medium ${mutedCls}`}>{copy.previewLabel}</span>
             )}
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <label htmlFor="miniapp-preview-user" className="sr-only">
-                Тестовый пользователь Mini App
+                Preview user
               </label>
               <select
                 id="miniapp-preview-user"
                 value={previewUserId}
                 onChange={(e) => setPreviewUserId(e.target.value)}
-                className={`text-xs px-2 py-1 rounded-lg border max-w-[190px] ${inputCls}`}
+                className={`ios-btn text-xs px-2.5 py-1.5 border max-w-[210px] ${inputCls}`}
               >
                 {state.previewUsers.map((u) => (
                   <option key={u.telegramId} value={u.telegramId}>
                     @{u.username} (
                     {u.role === 'admin'
-                      ? 'Админ'
+                      ? copy.adminBadge
                       : u.activeSubscription
-                        ? 'Оплачен'
-                        : 'Без подписки'}
+                        ? 'PRO'
+                        : copy.noSubText}
                     )
                   </option>
                 ))}
@@ -686,1165 +1132,1675 @@ export function MiniAppView({ onExitPreview }: { onExitPreview?: () => void }) {
           </div>
         )}
 
-        {/* Hero Header */}
-        <header className="rounded-2xl p-4 bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 text-white shadow-md border border-white/10">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[11px] uppercase tracking-wider text-blue-200/80 font-semibold">
-                5-Letter Gem Hunter
-              </div>
-              <h1 className="text-base font-bold tracking-tight truncate mt-0.5">
-                {state.botName}
-              </h1>
-              <p className="text-xs text-slate-300 mt-1 truncate">
-                @{state.user.username} · порог {eff.minTon} TON · поисков{' '}
-                {state.user.totalSearches}
-              </p>
-            </div>
-            <div className="shrink-0">
-              <span
-                className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap ${
-                  hasAccess
-                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
-                    : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
-                }`}
-              >
-                {state.user.role === 'admin'
-                  ? '👑 Админ'
-                  : state.user.activeSubscription
-                    ? `🟢 ${state.user.remainingDays} дн.`
-                    : trialSearchesLeft > 0
-                      ? `🎁 Триал: ${trialSearchesLeft}`
-                      : '🔒 Без подписки'}
-              </span>
-            </div>
-          </div>
-        </header>
-
-        {/* Paywall / Multi-tariff Stars + CryptoBot subscription card when unpaid */}
-        {!hasAccess && (
-          <section className={`border rounded-2xl p-4 space-y-3 ${card}`}>
-            <div>
-              <h2 className="text-sm font-bold">
-                Подписка на поиск и пуши
-              </h2>
-              <p className={`text-xs mt-0.5 ${muted}`}>
-                {trialSearchesLeft > 0
-                  ? `У вас есть ${trialSearchesLeft} бесплатный авто-триал поиск ниже! Полный доступ — через Stars или @CryptoBot:`
-                  : 'Полный доступ к поиску, маскам, снайперу и экспорту — Stars или @CryptoBot (USDT / TON):'}
-              </p>
-            </div>
-
-            <div className="space-y-2.5">
-              {tariffsList.map((plan) => {
-                const isPopular = plan.durationDays >= 30;
-                const usdtVal =
-                  typeof plan.usdtPrice === 'number' && plan.usdtPrice > 0
-                    ? plan.usdtPrice
-                    : Math.max(0.5, Number((plan.starsPrice / 50).toFixed(2)));
-                return (
-                  <div
-                    key={plan.id}
-                    className={`rounded-xl p-3 border ${
-                      isPopular
-                        ? isDark
-                          ? 'bg-blue-950/60 border-blue-700/60'
-                          : 'bg-blue-50/70 border-blue-200'
-                        : isDark
-                          ? 'bg-slate-800/70 border-slate-700'
-                          : 'bg-slate-50 border-slate-200'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <div className="text-xs font-bold truncate">
-                        {plan.name}
-                      </div>
-                      <span className={`text-[11px] font-mono ${muted}`}>
-                        {plan.durationDays} дн.
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handlePayStars(plan)}
-                        className="inline-flex items-center justify-center gap-1 py-2 px-2.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg disabled:opacity-50 whitespace-nowrap"
-                      >
-                        <Star className="w-3.5 h-3.5 text-amber-300" />
-                        {plan.starsPrice} ⭐ Stars
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handlePayCrypto(plan)}
-                        className="inline-flex items-center justify-center gap-1 py-2 px-2.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg disabled:opacity-50 whitespace-nowrap"
-                      >
-                        💎 {usdtVal} USDT
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {pendingCrypto && (
-              <div
-                className={`p-3 rounded-xl border space-y-2 ${
-                  isDark
-                    ? 'bg-sky-950/50 border-sky-700/60'
-                    : 'bg-sky-50 border-sky-200'
-                }`}
-              >
-                <div className="text-xs font-bold">
-                  Счёт @CryptoBot · {pendingCrypto.amountUsdt} USDT (
-                  {pendingCrypto.planName})
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {pendingCrypto.payUrl ? (
-                    <a
-                      href={pendingCrypto.payUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 rounded-lg"
-                    >
-                      Оплатить в @CryptoBot
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleConfirmCrypto(true)}
-                      className="px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 rounded-lg disabled:opacity-50"
-                    >
-                      💎 (Тест) Оплатить {pendingCrypto.amountUsdt} USDT
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleConfirmCrypto(false)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg ${subBtn}`}
-                  >
-                    🔄 Проверить оплату
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <form
-              onSubmit={handleActivateKey}
-              className="pt-2.5 border-t border-slate-200/70 dark:border-slate-800 flex items-center gap-2"
-            >
-              <label htmlFor="miniapp-key" className="sr-only">
-                Ключ активации
-              </label>
-              <input
-                id="miniapp-key"
-                type="text"
-                value={keyCode}
-                onChange={(e) => setKeyCode(e.target.value)}
-                placeholder="Ключ от владельца (PACK-...)"
-                className={`flex-1 min-w-0 text-xs font-mono uppercase px-3 py-2 rounded-lg border ${inputCls}`}
-              />
-              <button
-                type="submit"
-                disabled={busy || !keyCode.trim()}
-                aria-label="Активировать ключ"
-                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg disabled:opacity-50 whitespace-nowrap"
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                Ок
-              </button>
-            </form>
-          </section>
-        )}
-
-        {/* Navigation tabs inside Mini App (compact single-line at 390px) */}
-        <div
-          role="tablist"
-          aria-label="Разделы Mini App"
-          className={`grid gap-1 p-1 rounded-xl ${
-            isDark ? 'bg-slate-900 border border-slate-800' : 'bg-slate-200/80'
-          } ${isAdmin ? 'grid-cols-4' : 'grid-cols-3'}`}
+        {/* Parallax Liquid Glass Profile Header */}
+        <motion.header
+          style={{ y: heroY, scale: heroScale, opacity: heroOpacity }}
+          className={`p-4 sm:p-5 ${cardCls}`}
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={currentTab === 'search'}
-            onClick={() => setActiveTab('search')}
-            className={`py-2 px-1 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap truncate ${
-              currentTab === 'search'
-                ? isDark
-                  ? 'bg-slate-800 text-white shadow-sm'
-                  : 'bg-white text-slate-900 shadow-sm'
-                : isDark
-                  ? 'text-slate-400'
-                  : 'text-slate-600'
-            }`}
-          >
-            Поиск
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={currentTab === 'free'}
-            onClick={() => setActiveTab('free')}
-            className={`py-2 px-1 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap truncate ${
-              currentTab === 'free'
-                ? isDark
-                  ? 'bg-slate-800 text-white shadow-sm'
-                  : 'bg-white text-slate-900 shadow-sm'
-                : isDark
-                  ? 'text-slate-400'
-                  : 'text-slate-600'
-            }`}
-          >
-            Свобод. ({state.freeGems.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={currentTab === 'saved'}
-            onClick={() => setActiveTab('saved')}
-            className={`py-2 px-1 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap truncate ${
-              currentTab === 'saved'
-                ? isDark
-                  ? 'bg-slate-800 text-white shadow-sm'
-                  : 'bg-white text-slate-900 shadow-sm'
-                : isDark
-                  ? 'text-slate-400'
-                  : 'text-slate-600'
-            }`}
-          >
-            Сохр. ({state.saved.length})
-          </button>
-          {isAdmin && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={currentTab === 'admin'}
-              onClick={() => setActiveTab('admin')}
-              className={`py-2 px-1 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap truncate ${
-                currentTab === 'admin'
-                  ? isDark
-                    ? 'bg-slate-800 text-white shadow-sm'
-                    : 'bg-white text-slate-900 shadow-sm'
-                  : isDark
-                    ? 'text-slate-400'
-                    : 'text-slate-600'
-              }`}
-            >
-              Админ
-            </button>
-          )}
-        </div>
-
-        {error && (
-          <p
-            role="alert"
-            className="text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
-          >
-            {error}
-          </p>
-        )}
-        {notice && (
-          <p className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
-            {notice}
-          </p>
-        )}
-
-        {/* Tab 1: Search + Personal Filters + Referral */}
-        {currentTab === 'search' && (
-          <div className="space-y-3.5">
-            {/* Search CTA */}
-            <section className={`border rounded-2xl p-4 space-y-3 ${card}`}>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold">Быстрый поиск пачки</h2>
-                <span className={`text-[11px] font-mono ${muted}`}>
-                  от {eff.minTon} TON
-                  {eff.mask
-                    ? ` · @${eff.mask}`
-                    : eff.prefix
-                      ? ` · @${eff.prefix}...`
-                      : ''}
-                </span>
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              {/* Telegram Profile Avatar */}
+              <div className="relative shrink-0">
+                {tgUser?.photo_url ? (
+                  <img
+                    src={tgUser.photo_url}
+                    alt={displayFullName}
+                    className="w-12 h-12 rounded-full object-cover ring-2 ring-white/25 shadow-md"
+                  />
+                ) : (
+                  <div
+                    className="w-12 h-12 rounded-full flex items-center justify-center text-sm font-bold text-white shadow-md"
+                    style={{
+                      background: `linear-gradient(135deg, ${tgAccent}, #5E5CE6)`,
+                    }}
+                  >
+                    {avatarInitials}
+                  </div>
+                )}
               </div>
-              <p className={`text-xs ${muted}`}>
-                Подбирает свободные 5-буквенные юзы по вашему фильтру/маске и
-                проверяет Fragment + t.me.
-              </p>
-              <button
-                type="button"
-                disabled={busy || !canSearch}
-                onClick={() => void handleFindPack()}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold text-white bg-gradient-to-r from-slate-900 to-blue-900 hover:from-slate-800 hover:to-blue-800 rounded-xl transition-all disabled:opacity-50 shadow-sm"
-              >
-                <Sparkles className="w-4 h-4 text-amber-300" />
-                {busy
-                  ? 'Проверяю Fragment и t.me…'
-                  : !hasAccess && trialSearchesLeft > 0
-                    ? `Пробный поиск (осталось ${trialSearchesLeft})`
-                    : 'Найти свободные юзы'}
-              </button>
-            </section>
 
-            {/* Personal Filters */}
-            <section className={`border rounded-2xl p-4 space-y-3 ${card}`}>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold flex items-center gap-1.5">
-                  <SlidersHorizontal className="w-4 h-4 text-blue-600" />
-                  Персональные фильтры
-                </h2>
+              <div className="min-w-0">
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: tgAccent }}
+                >
+                  {copy.heroEyebrow}
+                </div>
+                <h1 className="ios-title text-lg sm:text-xl font-bold leading-tight truncate">
+                  {displayFullName}
+                </h1>
+                <p className={`text-xs mt-0.5 truncate ${mutedCls}`}>
+                  @{state.user.username} · <AnimatedCounter value={eff.minTon} suffix="+ TON" /> ·{' '}
+                  <AnimatedCounter
+                    value={state.user.totalSearches}
+                    suffix={` ${copy.searchesSuffix}`}
+                  />
+                </p>
+              </div>
+            </div>
+
+            <div className="shrink-0 flex flex-col items-end gap-1.5">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => void applyFilterPatch({ reset: true })}
-                  className={`inline-flex items-center gap-1 text-[11px] font-medium ${muted} hover:text-blue-600`}
+                  data-testid="miniapp-spotlight-toggle"
+                  onClick={() => setSpotlightOpen(true)}
+                  aria-label="Spotlight Search"
+                  className={`ios-pill ios-btn inline-flex items-center justify-center w-8 h-8 text-[11px] font-semibold border ${
+                    isDark
+                      ? 'bg-white/[0.08] text-white border-white/[0.14] hover:bg-white/[0.14]'
+                      : 'bg-black/[0.06] text-black border-black/[0.08] hover:bg-black/[0.10]'
+                  }`}
                 >
-                  <RotateCcw className="w-3 h-3" />
-                  Сброс
+                  <Search className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="miniapp-lang-toggle"
+                  onClick={toggleLanguage}
+                  aria-label="Switch RU / EN"
+                  className={`ios-pill ios-btn inline-flex items-center gap-1 px-3 min-h-[32px] text-[11px] font-semibold border ${
+                    isDark
+                      ? 'bg-white/[0.08] text-white border-white/[0.14] hover:bg-white/[0.14]'
+                      : 'bg-black/[0.06] text-black border-black/[0.08] hover:bg-black/[0.10]'
+                  }`}
+                >
+                  <Globe className="w-3 h-3" />
+                  {lang.toUpperCase()}
+                </button>
+                <button
+                  type="button"
+                  data-testid="miniapp-theme-toggle"
+                  onClick={toggleTheme}
+                  aria-label={isDark ? copy.themeLight : copy.themeDark}
+                  className={`ios-pill ios-btn inline-flex items-center gap-1 px-3 min-h-[32px] text-[11px] font-semibold border ${
+                    isDark
+                      ? 'bg-white/[0.08] text-amber-300 border-white/[0.14] hover:bg-white/[0.14]'
+                      : 'bg-black/[0.06] text-amber-700 border-black/[0.08] hover:bg-black/[0.10]'
+                  }`}
+                >
+                  {isDark ? (
+                    <Sun className="w-3.5 h-3.5" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {isDark ? copy.themeLight : copy.themeDark}
+                  </span>
                 </button>
               </div>
 
-              <div className="space-y-2.5">
-                <div>
-                  <div className={`text-[11px] font-medium mb-1.5 ${muted}`}>
-                    Минимальная оценка TON
-                  </div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {[5, 10, 20, 40].map((val) => {
-                      const active = eff.minTon === val;
-                      return (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() =>
-                            void applyFilterPatch({
-                              minTon: pf.minTon === val ? null : val,
-                            })
-                          }
-                          className={`py-1.5 text-xs font-mono font-semibold rounded-lg border transition-colors ${
-                            active
-                              ? 'bg-blue-600 text-white border-blue-600'
-                              : `${subBtn} border-transparent`
-                          }`}
-                        >
-                          {val}+
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+              <button
+                type="button"
+                onClick={() => !hasAccess && setPaySheetOpen(true)}
+                className={`ios-pill inline-flex items-center px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap border ${
+                  hasAccess
+                    ? isDark
+                      ? 'bg-white/[0.10] text-emerald-300 border-emerald-400/30 cursor-default'
+                      : 'bg-black/[0.05] text-emerald-800 border-emerald-400/30 cursor-default'
+                    : isDark
+                      ? 'bg-white/[0.08] text-amber-200 border-amber-400/30 hover:bg-white/[0.14]'
+                      : 'bg-black/[0.05] text-amber-800 border-amber-400/30 hover:bg-black/[0.09]'
+                }`}
+              >
+                {state.user.role === 'admin' ? (
+                  `👑 ${copy.adminBadge}`
+                ) : state.user.activeSubscription ? (
+                  <>
+                    🟢 <AnimatedCounter value={state.user.remainingDays} suffix={` ${copy.daysUnit}`} className="ml-1" />
+                  </>
+                ) : trialSearchesLeft > 0 ? (
+                  `🎁 ${copy.trialBadge} ${trialSearchesLeft}`
+                ) : (
+                  `🔒 ${copy.unpaidBadge}`
+                )}
+              </button>
+            </div>
+          </div>
+        </motion.header>
 
-                <div>
-                  <div className={`text-[11px] font-medium mb-1.5 ${muted}`}>
-                    Маска юзернейма
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { id: 'any', label: '🌐 Любая маска', span: true },
-                        { id: 'palindrome', label: '🔄 Палиндром' },
-                        { id: 'cvcvc', label: '🎵 CVCVC' },
-                        { id: 'doubles', label: '👯 Двойные (ballo)' },
-                        { id: 'rare_free', label: '🔤 Без q/x/z/j/w' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = pf.pattern === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            void applyFilterPatch({ pattern: opt.id })
-                          }
-                          className={`py-1.5 px-2 text-xs font-medium rounded-lg border text-left truncate transition-colors ${
-                            'span' in opt && opt.span ? 'col-span-2' : ''
-                          } ${
-                            active
-                              ? 'bg-blue-600 text-white border-blue-600'
-                              : `${subBtn} border-transparent`
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+        {/* Unpaid compact Liquid Glass Upgrade Banner + Inline Paywall */}
+        {!hasAccess && (
+          <motion.section
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: IOS_EASE }}
+            className={`p-4 space-y-3 ${cardCls}`}
+          >
+            <div className="min-w-0">
+              <h2 className="ios-title text-sm font-bold">
+                {copy.paywallBannerTitle}
+              </h2>
+              <p className={`text-xs mt-0.5 ${mutedCls}`}>
+                {trialSearchesLeft > 0
+                  ? `${copy.paywallBannerTrialPrefix} ${trialSearchesLeft} ${copy.paywallBannerTrialSuffix}`
+                  : copy.paywallBannerFull}
+              </p>
+            </div>
+            {renderSubscriptionCards()}
+          </motion.section>
+        )}
 
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        {/* Toast / Status Alerts */}
+        <AnimatePresence>
+          {error && (
+            <motion.p
+              initial={{ opacity: 0, y: -8, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.24, ease: IOS_EASE }}
+              role="alert"
+              className={`rounded-[18px] px-4 py-3 text-xs font-semibold border backdrop-blur-xl ${
+                isDark
+                  ? 'text-red-200 bg-red-500/18 border-red-400/35'
+                  : 'text-red-700 bg-red-50/90 border-red-200'
+              }`}
+            >
+              {error}
+            </motion.p>
+          )}
+          {notice && (
+            <motion.p
+              initial={{ opacity: 0, y: -8, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.24, ease: IOS_EASE }}
+              className={`rounded-[18px] px-4 py-3 text-xs font-semibold border backdrop-blur-xl ${
+                isDark
+                  ? 'text-emerald-200 bg-emerald-500/18 border-emerald-400/35'
+                  : 'text-emerald-800 bg-emerald-50/90 border-emerald-200'
+              }`}
+            >
+              {notice}
+            </motion.p>
+          )}
+        </AnimatePresence>
+
+        {/* Main Tab Content with 60 FPS spring transitions */}
+        <AnimatePresence mode="wait">
+          {currentTab === 'search' && (
+            <motion.div
+              key="tab-search"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.26, ease: IOS_EASE }}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-3.5"
+            >
+              <div className="lg:col-span-6 space-y-3.5">
+                {/* Quick Batch Search */}
+                <section className={`p-4 space-y-3 ${cardCls}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="ios-title text-base font-bold">
+                      {copy.quickSearchTitle}
+                    </h2>
+                    <span className={`ios-pill px-2.5 py-0.5 text-[11px] font-mono ${subBtnCls}`}>
+                      {copy.fromTon} {eff.minTon} TON
+                      {eff.mask
+                        ? ` · @${eff.mask}`
+                        : eff.prefix
+                          ? ` · @${eff.prefix}...`
+                          : ''}
+                    </span>
+                  </div>
+                  <p className={`text-xs leading-relaxed ${mutedCls}`}>
+                    {copy.quickSearchSub}
+                  </p>
                   <button
                     type="button"
-                    onClick={() =>
-                      void applyFilterPatch({ wordsOnly: !eff.wordsOnly })
-                    }
-                    className={`flex-1 py-1.5 px-2.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
-                      eff.wordsOnly
-                        ? 'bg-emerald-600 text-white'
-                        : subBtn
-                    }`}
+                    disabled={busy || !canSearch}
+                    onClick={() => void handleFindPack()}
+                    className={`ios-btn w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-4 text-sm font-semibold disabled:opacity-50 ${primaryBtnCls}`}
                   >
-                    📖 Только слова: {eff.wordsOnly ? 'Вкл' : 'Выкл'}
+                    <Sparkles className="w-4 h-4 text-amber-200" />
+                    {busy
+                      ? copy.quickSearchBusy
+                      : !hasAccess && trialSearchesLeft > 0
+                        ? `${copy.quickSearchTrial} (${trialSearchesLeft})`
+                        : copy.quickSearchBtn}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void applyFilterPatch({ notifyOnFind: !pf.notifyOnFind })
-                    }
-                    className={`inline-flex items-center justify-center gap-1 py-1.5 px-2.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
-                      pf.notifyOnFind
-                        ? 'bg-indigo-600 text-white'
-                        : subBtn
-                    }`}
-                  >
-                    {pf.notifyOnFind ? (
-                      <Bell className="w-3.5 h-3.5" />
-                    ) : (
-                      <BellOff className="w-3.5 h-3.5" />
-                    )}
-                    Пуши: {pf.notifyOnFind ? 'Вкл' : 'Выкл'}
-                  </button>
-                </div>
+                  {busy && <LiquidSkeleton isDark={isDark} rows={1} />}
+                </section>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void applyFilterPatch({ mask: maskInput });
-                  }}
-                  className="space-y-1.5"
-                >
+                {/* Personal Smart Filters */}
+                <section className={`p-4 space-y-3.5 ${cardCls}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="ios-title text-base font-bold flex items-center gap-1.5">
+                      <SlidersHorizontal
+                        className="w-4 h-4"
+                        style={{ color: tgAccent }}
+                      />
+                      {copy.filtersTitle}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => void applyFilterPatch({ reset: true })}
+                      className={`ios-btn inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold ${subBtnCls}`}
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      {copy.filtersReset}
+                    </button>
+                  </div>
+
+                  {/* Length Mode */}
+                  <div>
+                    <div className={`text-[11px] font-semibold mb-1.5 ${mutedCls}`}>
+                      {copy.lengthLabel}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: 'any', label: copy.lenOpts.any },
+                          { id: '5', label: copy.lenOpts['5'] },
+                          { id: '6', label: copy.lenOpts['6'] },
+                          { id: '7_8', label: copy.lenOpts['7_8'] },
+                        ] as const
+                      ).map((opt) => {
+                        const active = (eff.lengthMode || 'any') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              void applyFilterPatch({ lengthMode: opt.id })
+                            }
+                            className={`ios-btn min-h-[38px] text-xs font-semibold ${
+                              active ? activeBtnCls : subBtnCls
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Min TON */}
+                  <div>
+                    <div className={`text-[11px] font-semibold mb-1.5 ${mutedCls}`}>
+                      {copy.minTonLabel}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[5, 10, 20, 40].map((val) => {
+                        const active = eff.minTon === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() =>
+                              void applyFilterPatch({
+                                minTon: pf.minTon === val ? null : val,
+                              })
+                            }
+                            className={`ios-btn min-h-[38px] text-xs font-mono font-semibold ${
+                              active ? activeBtnCls : subBtnCls
+                            }`}
+                          >
+                            {val}+
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Pattern */}
+                  <div>
+                    <div className={`text-[11px] font-semibold mb-1.5 ${mutedCls}`}>
+                      {copy.patternLabel}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'any', label: `🌐 ${copy.patterns.any}`, span: true },
+                          { id: 'palindrome', label: `🔄 ${copy.patterns.palindrome}` },
+                          { id: 'cvcvc', label: `🎵 ${copy.patterns.cvcvc}` },
+                          { id: 'doubles', label: `👯 ${copy.patterns.doubles}` },
+                          { id: 'rare_free', label: `🔤 ${copy.patterns.rare_free}` },
+                        ] as const
+                      ).map((opt) => {
+                        const active = pf.pattern === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              void applyFilterPatch({ pattern: opt.id })
+                            }
+                            className={`ios-btn min-h-[38px] px-2.5 text-xs font-semibold text-left truncate ${
+                              'span' in opt && opt.span ? 'col-span-2' : ''
+                            } ${active ? activeBtnCls : subBtnCls}`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Toggles */}
                   <div className="flex items-center gap-2">
-                    <label htmlFor="miniapp-mask" className="sr-only">
-                      Умная маска
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void applyFilterPatch({ wordsOnly: !eff.wordsOnly })
+                      }
+                      className={`ios-btn flex-1 min-h-[40px] px-3 text-xs font-semibold whitespace-nowrap ${
+                        eff.wordsOnly
+                          ? positiveBtnCls
+                          : subBtnCls
+                      }`}
+                    >
+                      📖 {copy.wordsOnlyLabel}: {eff.wordsOnly ? copy.on : copy.off}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void applyFilterPatch({ notifyOnFind: !pf.notifyOnFind })
+                      }
+                      className={`ios-btn inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 text-xs font-semibold whitespace-nowrap ${
+                        pf.notifyOnFind
+                          ? activeBtnCls
+                          : subBtnCls
+                      }`}
+                    >
+                      {pf.notifyOnFind ? (
+                        <Bell className="w-3.5 h-3.5" />
+                      ) : (
+                        <BellOff className="w-3.5 h-3.5" />
+                      )}
+                      {copy.pushesLabel}: {pf.notifyOnFind ? copy.on : copy.off}
+                    </button>
+                  </div>
+
+                  {/* Smart Mask */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void applyFilterPatch({ mask: maskInput });
+                    }}
+                    className="space-y-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <label htmlFor="miniapp-mask" className="sr-only">
+                        {copy.maskBtn}
+                      </label>
+                      <input
+                        id="miniapp-mask"
+                        type="text"
+                        maxLength={8}
+                        value={maskInput}
+                        onChange={(e) => setMaskInput(e.target.value)}
+                        placeholder={copy.maskPlaceholder}
+                        className={`ios-btn flex-1 min-w-0 text-xs font-mono px-3.5 min-h-[42px] border ${inputCls}`}
+                      />
+                      <button
+                        type="submit"
+                        className={`ios-btn px-3.5 min-h-[42px] text-xs font-semibold whitespace-nowrap ${subBtnCls}`}
+                      >
+                        {copy.maskBtn}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {['***io', '***ex', '***lux', '*oo**'].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setMaskInput(preset);
+                            void applyFilterPatch({ mask: preset });
+                          }}
+                          className={`ios-pill ios-btn px-2.5 py-1 text-[11px] font-mono font-semibold ${
+                            pf.mask === preset ? activeBtnCls : subBtnCls
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                      {pf.mask && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMaskInput('');
+                            void applyFilterPatch({ mask: '' });
+                          }}
+                          className={`ios-pill ios-btn px-2.5 py-1 text-[11px] font-semibold ${dangerBtnCls}`}
+                        >
+                          {copy.maskClear}
+                        </button>
+                      )}
+                    </div>
+                  </form>
+
+                  {/* Prefix */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void applyFilterPatch({ prefix: prefixInput });
+                    }}
+                    className="flex items-center gap-2"
+                  >
+                    <label htmlFor="miniapp-prefix" className="sr-only">
+                      {copy.prefixBtn}
                     </label>
                     <input
-                      id="miniapp-mask"
+                      id="miniapp-prefix"
                       type="text"
-                      maxLength={8}
-                      value={maskInput}
-                      onChange={(e) => setMaskInput(e.target.value)}
-                      placeholder="Маска: k*m*t, -io, -ex"
-                      className={`flex-1 min-w-0 text-xs font-mono px-3 py-2 rounded-lg border ${inputCls}`}
+                      maxLength={3}
+                      value={prefixInput}
+                      onChange={(e) => setPrefixInput(e.target.value)}
+                      placeholder={copy.prefixPlaceholder}
+                      className={`ios-btn flex-1 min-w-0 text-xs font-mono px-3.5 min-h-[42px] border ${inputCls}`}
                     />
                     <button
                       type="submit"
-                      className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap ${subBtn}`}
+                      className={`ios-btn px-3.5 min-h-[42px] text-xs font-semibold whitespace-nowrap ${subBtnCls}`}
                     >
-                      Маска
+                      {copy.prefixBtn}
                     </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {['***io', '***ex', '*oo**'].map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => {
-                          setMaskInput(preset);
-                          void applyFilterPatch({ mask: preset });
-                        }}
-                        className={`px-2 py-0.5 text-[11px] font-mono rounded-md ${
-                          pf.mask === preset
-                            ? 'bg-blue-600 text-white'
-                            : subBtn
-                        }`}
-                      >
-                        {preset}
-                      </button>
-                    ))}
-                    {pf.mask && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMaskInput('');
-                          void applyFilterPatch({ mask: '' });
-                        }}
-                        className="px-2 py-0.5 text-[11px] text-red-600 bg-red-50 rounded-md"
-                      >
-                        Сброс маски
-                      </button>
-                    )}
-                  </div>
-                </form>
+                  </form>
+                </section>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void applyFilterPatch({ prefix: prefixInput });
-                  }}
-                  className="flex items-center gap-2"
-                >
-                  <label htmlFor="miniapp-prefix" className="sr-only">
-                    Префикс юзернейма
-                  </label>
-                  <input
-                    id="miniapp-prefix"
-                    type="text"
-                    maxLength={3}
-                    value={prefixInput}
-                    onChange={(e) => setPrefixInput(e.target.value)}
-                    placeholder="Начало (1–3 буквы, напр. be)"
-                    className={`flex-1 min-w-0 text-xs font-mono px-3 py-2 rounded-lg border ${inputCls}`}
-                  />
-                  <button
-                    type="submit"
-                    className={`px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap ${subBtn}`}
-                  >
-                    Префикс
-                  </button>
-                </form>
               </div>
-            </section>
 
-            {/* Single check */}
-            <section className={`border rounded-2xl p-4 space-y-3 ${card}`}>
-              <h2 className="text-sm font-bold">Проверить один юзернейм</h2>
-              <form
-                onSubmit={handleCheckOne}
-                className="flex items-center gap-2"
-              >
-                <label htmlFor="miniapp-check-word" className="sr-only">
-                  5-буквенный юзернейм
-                </label>
-                <input
-                  id="miniapp-check-word"
-                  type="text"
-                  maxLength={10}
-                  value={checkWord}
-                  onChange={(e) => setCheckWord(e.target.value)}
-                  placeholder="Например: belto"
-                  className={`flex-1 min-w-0 text-sm font-mono px-3 py-2 rounded-xl border ${inputCls}`}
-                />
-                <button
-                  type="submit"
-                  disabled={busy || !canSearch || !checkWord.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl disabled:opacity-50 whitespace-nowrap"
-                >
-                  <Search className="w-4 h-4" />
-                  Проверить
-                </button>
-              </form>
-
-              {checkedCard && (
-                <div className="pt-3 border-t border-slate-200/70 space-y-2">
+              <div className="lg:col-span-6 space-y-3.5">
+                {/* Check single username */}
+                <section className={`p-4 space-y-3 ${cardCls}`}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-sm">
-                      @{checkedCard.username}
-                    </span>
-                    <span className="font-mono text-xs font-semibold tabular-nums">
-                      ≈ {checkedCard.ton} TON
-                    </span>
-                  </div>
-                  <p className={`text-xs ${muted}`}>{checkedCard.note}</p>
-                  {checkedCard.status === 'free' ? (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => void handleSave(checkedCard.username)}
-                        className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg"
-                      >
-                        💎 Сохранить
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleLock(checkedCard.username)}
-                        className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-red-50 text-red-600 rounded-lg"
-                      >
-                        <Ban className="w-3.5 h-3.5" />
-                        Блок в ТГ
-                      </button>
-                      <a
-                        href={`https://t.me/${checkedCard.username}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className={`min-h-[38px] inline-flex items-center px-3 py-1.5 text-xs font-semibold rounded-lg ${subBtn}`}
-                      >
-                        t.me
-                      </a>
-                    </div>
-                  ) : (
-                    (checkedCard.status === 'taken' ||
-                      checkedCard.status === 'fragment') && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleAddWatch(checkedCard.username)}
-                        className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded-lg"
-                      >
-                        <Crosshair className="w-3.5 h-3.5" />
-                        Следить за @{checkedCard.username} (Снайпер)
-                      </button>
-                    )
-                  )}
-                </div>
-              )}
-            </section>
-
-            {/* Sniper Watchlist */}
-            <section className={`border rounded-2xl p-4 space-y-3 ${card}`}>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold flex items-center gap-1.5">
-                  <Crosshair className="w-4 h-4 text-blue-600" />
-                  Снайпер юзов ({(state.watchlist || []).length})
-                </h2>
-                <button
-                  type="button"
-                  disabled={busy || (state.watchlist || []).length === 0}
-                  onClick={() => void handleCheckWatchAll()}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg disabled:opacity-50 ${subBtn}`}
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  Проверить
-                </button>
-              </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!watchInput.trim()) return;
-                  void handleAddWatch(watchInput.trim());
-                }}
-                className="flex items-center gap-2"
-              >
-                <label htmlFor="miniapp-watch-input" className="sr-only">
-                  Юзернейм для отслеживания
-                </label>
-                <input
-                  id="miniapp-watch-input"
-                  type="text"
-                  maxLength={12}
-                  value={watchInput}
-                  onChange={(e) => setWatchInput(e.target.value)}
-                  placeholder="Занятый 5-букв юз (@music)"
-                  className={`flex-1 min-w-0 text-xs font-mono px-3 py-2 rounded-lg border ${inputCls}`}
-                />
-                <button
-                  type="submit"
-                  disabled={busy || !watchInput.trim()}
-                  className="px-3 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg disabled:opacity-50 whitespace-nowrap"
-                >
-                  Следить
-                </button>
-              </form>
-              {state.watchlist && state.watchlist.length > 0 && (
-                <div className="divide-y divide-slate-200/60">
-                  {state.watchlist.map((w) => (
-                    <div
-                      key={w.id}
-                      className="py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <span className="font-mono font-bold">
-                          @{w.username}
-                        </span>{' '}
-                        <span className={muted}>
-                          {w.lastStatus === 'free'
-                            ? '🟢 Свободен!'
-                            : w.lastStatus === 'fragment'
-                              ? '🟣 Fragment'
-                              : w.lastStatus === 'locked'
-                                ? '⛔ Блок'
-                                : w.lastStatus === 'taken'
-                                  ? '🔴 Занят'
-                                  : '⏳ Ждёт'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleRemoveWatch(w.username)}
-                        aria-label={`Удалить @${w.username} из снайпера`}
-                        className="p-1 text-slate-400 hover:text-red-600"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Referral program card */}
-            {state.referral && (
-              <section className={`border rounded-2xl p-4 space-y-2.5 ${card}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold flex items-center gap-1.5">
-                    <Users className="w-4 h-4 text-emerald-600" />
-                    Рефералка (+{state.referral.bonusDays} дн.)
-                  </h2>
-                  <span className="text-xs font-mono font-semibold text-emerald-600">
-                    {state.referral.count} пригл. · +{state.referral.daysEarned} дн.
-                  </span>
-                </div>
-                <p className={`text-xs ${muted}`}>
-                  Отправьте ссылку другу — когда он оплатит подписку, вы
-                  автоматически получите +{state.referral.bonusDays} дня бесплатно.
-                </p>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    aria-label="Реферальная ссылка"
-                    value={state.referral.link}
-                    className={`flex-1 min-w-0 text-xs font-mono px-3 py-2 rounded-lg border ${inputCls}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(state.referral.link);
-                      setCopiedRef(true);
-                      window.setTimeout(() => setCopiedRef(false), 1500);
-                    }}
-                    className={`inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap ${subBtn}`}
-                  >
-                    {copiedRef ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        Скоп.
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        Копир.
-                      </>
-                    )}
-                  </button>
-                </div>
-              </section>
-            )}
-          </div>
-        )}
-
-        {/* Tab 2: Free Gems */}
-        {currentTab === 'free' && (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between px-1">
-              <span className={`text-xs font-medium ${muted}`}>
-                Найдено: {state.freeGems.length}
-              </span>
-              <a
-                href="/api/export/pack"
-                download="gems-pack.txt"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border ${card}`}
-              >
-                <Download className="w-3.5 h-3.5" />
-                Экспорт пачки (.txt)
-              </a>
-            </div>
-            <section
-              className={`border rounded-2xl divide-y ${
-                isDark ? 'divide-slate-800' : 'divide-slate-200/70'
-              } ${card}`}
-            >
-              {state.freeGems.length === 0 ? (
-                <div className={`p-8 text-center text-xs ${muted}`}>
-                  Свободных юзов пока нет. Нажмите «Найти свободные юзы».
-                </div>
-              ) : (
-              state.freeGems.map((gem) => {
-                const badge = rarityPill(gem.estimateTon, isDark);
-                return (
-                  <div key={gem.username} className="p-4 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono font-bold text-sm truncate">
-                          @{gem.username}
-                        </span>
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border whitespace-nowrap ${badge.cls}`}
-                        >
-                          {badge.label}
-                        </span>
-                      </div>
-                      <span className="font-mono text-xs font-bold tabular-nums whitespace-nowrap">
-                        ≈ {gem.estimateTon} TON
-                      </span>
-                    </div>
-                    <p className={`text-xs ${muted}`}>
-                      {gem.isWord ? '📖 Реальное слово' : '🧬 Брендовый юз'}
-                      {isPalindromeWord(gem.username) ? ' · 🔄 палиндром' : ''}
-                      {' · '}
-                      {gem.note}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleSave(gem.username)}
-                        className="inline-flex items-center gap-1 px-3 min-h-[36px] text-xs font-semibold bg-slate-900 text-white rounded-lg"
-                      >
-                        <Bookmark className="w-3.5 h-3.5" />
-                        Сохранить
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleSkip(gem.username)}
-                        className={`px-2.5 min-h-[36px] text-xs font-medium rounded-lg ${subBtn}`}
-                      >
-                        Пропустить
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleLock(gem.username)}
-                        title="Отметить как недоступный/ограниченный в Telegram"
-                        className="inline-flex items-center gap-1 px-2.5 min-h-[36px] text-xs font-medium bg-red-50 text-red-600 rounded-lg"
-                      >
-                        <Ban className="w-3 h-3" />
-                        Блок ТГ
-                      </button>
-                      <a
-                        href={`https://t.me/${gem.username}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-blue-600 min-h-[36px] px-1"
-                      >
-                        t.me
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </div>
-                  </div>
-                );
-              })
-              )}
-            </section>
-          </div>
-        )}
-
-        {/* Tab 3: Saved */}
-        {currentTab === 'saved' && (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between px-1">
-              <span className={`text-xs font-medium ${muted}`}>
-                Сохранённых: {state.saved.length}
-              </span>
-              <a
-                href="/api/export/pack"
-                download="gems-pack.txt"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border ${card}`}
-              >
-                <Download className="w-3.5 h-3.5" />
-                Экспорт (.txt)
-              </a>
-            </div>
-            <section
-              className={`border rounded-2xl divide-y ${
-                isDark ? 'divide-slate-800' : 'divide-slate-200/70'
-              } ${card}`}
-            >
-              {state.saved.length === 0 ? (
-                <div className={`p-8 text-center text-xs ${muted}`}>
-                  Сохранённых юзов пока нет.
-                </div>
-              ) : (
-                state.saved.map((item) => (
-                  <div
-                    key={item.username}
-                    className="p-4 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 font-mono font-bold text-sm">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>@{item.username}</span>
-                      </div>
-                      <div
-                        className={`text-xs mt-0.5 font-mono tabular-nums ${muted}`}
-                      >
-                        {item.estimateTon ? `≈ ${item.estimateTon} TON` : 'Сохранён'}
-                      </div>
-                    </div>
-                    <a
-                      href={item.link}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 rounded-lg whitespace-nowrap"
-                    >
-                      Открыть
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                ))
-              )}
-            </section>
-          </div>
-        )}
-
-        {/* Tab 4: Admin */}
-        {currentTab === 'admin' && isAdmin && (
-          <div className="space-y-3.5">
-            <section className={`border rounded-2xl p-4 space-y-3 ${card}`}>
-              <h2 className="text-sm font-bold">Выдать любую подписку</h2>
-              <form onSubmit={handleAdminGrant} className="space-y-2.5">
-                <div>
-                  <label htmlFor="miniapp-admin-target" className="sr-only">
-                    @username или Telegram ID
-                  </label>
-                  <input
-                    id="miniapp-admin-target"
-                    type="text"
-                    value={adminTarget}
-                    onChange={(e) => setAdminTarget(e.target.value)}
-                    placeholder="@username или Telegram ID"
-                    className={`w-full text-sm px-3 py-2 rounded-xl border ${inputCls}`}
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-24 shrink-0">
-                    <label htmlFor="miniapp-admin-days" className="sr-only">
-                      Дней
-                    </label>
-                    <input
-                      id="miniapp-admin-days"
-                      type="number"
-                      min="1"
-                      value={adminDays}
-                      onChange={(e) => setAdminDays(e.target.value)}
-                      placeholder="Дней"
-                      className={`w-full text-sm font-mono tabular-nums px-3 py-2 rounded-xl border ${inputCls}`}
-                    />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <label htmlFor="miniapp-admin-plan" className="sr-only">
-                      Название подписки
-                    </label>
-                    <input
-                      id="miniapp-admin-plan"
-                      type="text"
-                      value={adminPlanName}
-                      onChange={(e) => setAdminPlanName(e.target.value)}
-                      placeholder="Название (напр. VIP)"
-                      className={`w-full text-sm px-3 py-2 rounded-xl border ${inputCls}`}
-                    />
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    { label: '1 дн.', d: '1', name: 'Тест · 1 день' },
-                    { label: '7 дн.', d: '7', name: 'Подписка · 1 неделя' },
-                    { label: '30 дн.', d: '30', name: 'Подписка · 1 месяц' },
-                    {
-                      label: 'Навсегда',
-                      d: '3650',
-                      name: 'Безлимит (навсегда)',
-                    },
-                  ].map((p) => (
+                    <h2 className="ios-title text-base font-bold flex items-center gap-1.5">
+                      <Search className="w-4 h-4 text-[#536DFF]" />
+                      {copy.singleCheckTitle}
+                    </h2>
                     <button
-                      key={p.d}
                       type="button"
-                      onClick={() => {
-                        setAdminDays(p.d);
-                        setAdminPlanName(p.name);
-                      }}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-lg ${subBtn}`}
+                      onClick={() => setSpotlightOpen(true)}
+                      className={`ios-pill ios-btn px-2.5 py-1 text-[11px] font-semibold ${subBtnCls}`}
                     >
-                      {p.label}
+                      Spotlight ⌘
                     </button>
-                  ))}
-                </div>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-sm font-semibold text-white bg-slate-900 rounded-xl disabled:opacity-50"
-                >
-                  <Gift className="w-4 h-4" />
-                  Выдать подписку
-                </button>
-              </form>
-            </section>
+                  </div>
+                  <form onSubmit={handleCheckOne} className="flex items-center gap-2">
+                    <label htmlFor="miniapp-check-word" className="sr-only">
+                      {copy.singleCheckPlaceholder}
+                    </label>
+                    <input
+                      id="miniapp-check-word"
+                      type="text"
+                      maxLength={10}
+                      value={checkWord}
+                      onChange={(e) => setCheckWord(e.target.value)}
+                      placeholder={copy.singleCheckPlaceholder}
+                      className={`ios-btn flex-1 min-w-0 text-sm font-mono px-3.5 min-h-[44px] border ${inputCls}`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy || !canSearch || !checkWord.trim()}
+                      className={`ios-btn inline-flex items-center gap-1.5 px-4 min-h-[44px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
+                    >
+                      <Search className="w-4 h-4" />
+                      {copy.singleCheckBtn}
+                    </button>
+                  </form>
 
-            <section className={`border rounded-2xl p-4 space-y-3 ${card}`}>
-              <h2 className="text-sm font-bold flex items-center gap-1.5">
-                <Megaphone className="w-4 h-4 text-blue-600" />
-                Рассылка новостей
-              </h2>
-              <form onSubmit={handleAdminBroadcast} className="space-y-2.5">
-                <label htmlFor="miniapp-admin-broadcast" className="sr-only">
-                  Текст рассылки
-                </label>
-                <textarea
-                  id="miniapp-admin-broadcast"
-                  rows={2}
-                  value={adminBroadcastText}
-                  onChange={(e) => setAdminBroadcastText(e.target.value)}
-                  placeholder="Текст новости для пользователей…"
-                  className={`w-full text-xs px-3 py-2 rounded-xl border ${inputCls}`}
-                />
-                <div className="flex items-center gap-2">
-                  <select
-                    aria-label="Аудитория рассылки"
-                    value={adminBroadcastAud}
-                    onChange={(e) =>
-                      setAdminBroadcastAud(e.target.value as BroadcastAudience)
-                    }
-                    className={`flex-1 min-w-0 text-xs px-2.5 py-2 rounded-xl border ${inputCls}`}
-                  >
-                    <option value="all">Вся база</option>
-                    <option value="subscribed">С подпиской</option>
-                    <option value="unsubscribed">Без подписки</option>
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={busy || !adminBroadcastText.trim()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 rounded-xl disabled:opacity-50 whitespace-nowrap"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    Отправить
-                  </button>
-                </div>
-              </form>
-            </section>
-
-            <section className={`border rounded-2xl p-4 space-y-3 ${card}`}>
-              <h2 className="text-sm font-bold">Создать ключ на любой срок</h2>
-              <form
-                onSubmit={handleAdminGenKey}
-                className="flex items-center gap-2"
-              >
-                <label htmlFor="miniapp-admin-key-days" className="sr-only">
-                  Срок ключа в днях
-                </label>
-                <input
-                  id="miniapp-admin-key-days"
-                  type="number"
-                  min="1"
-                  value={adminKeyDays}
-                  onChange={(e) => setAdminKeyDays(e.target.value)}
-                  className={`w-20 text-sm font-mono tabular-nums px-3 py-2 rounded-xl border ${inputCls}`}
-                  title="Срок в днях"
-                />
-                <label htmlFor="miniapp-admin-key-uses" className="sr-only">
-                  Количество активаций
-                </label>
-                <input
-                  id="miniapp-admin-key-uses"
-                  type="number"
-                  min="1"
-                  value={adminKeyUses}
-                  onChange={(e) => setAdminKeyUses(e.target.value)}
-                  className={`w-16 text-sm font-mono tabular-nums px-3 py-2 rounded-xl border ${inputCls}`}
-                  title="Активаций"
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold text-white bg-blue-700 rounded-xl disabled:opacity-50 whitespace-nowrap"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  Создать ключ
-                </button>
-              </form>
-
-              {generatedKey && (
-                <div className="flex items-center justify-between gap-2 bg-slate-100 rounded-xl px-3 py-2">
-                  <span className="font-mono text-xs font-bold text-slate-900 truncate">
-                    {generatedKey}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Скопировать созданный ключ"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(generatedKey);
-                      setCopiedGenerated(true);
-                      window.setTimeout(() => setCopiedGenerated(false), 1500);
-                    }}
-                    className="p-1 text-slate-600 hover:text-slate-900 shrink-0"
-                  >
-                    {copiedGenerated ? (
-                      <Check className="w-4 h-4 text-emerald-600" />
-                    ) : (
-                      <Copy className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              )}
-            </section>
-
-            {state.adminUsers && state.adminUsers.length > 0 && (
-              <section
-                className={`border rounded-2xl divide-y ${
-                  isDark ? 'divide-slate-800' : 'divide-slate-200/70'
-                } ${card}`}
-              >
-                <div className="px-4 py-3 text-xs font-bold">
-                  Пользователи ({state.adminUsers.length})
-                </div>
-                {state.adminUsers.map((u) => (
-                  <div key={u.telegramId} className="p-3.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold truncate">
-                        @{u.username}
-                      </span>
-                      <span
-                        className={`text-xs font-medium whitespace-nowrap ${
-                          u.activeSubscription ? 'text-emerald-600' : muted
-                        }`}
-                      >
-                        {u.role === 'admin'
-                          ? 'Админ'
-                          : u.activeSubscription
-                            ? `${u.remainingDays} дн.`
-                            : 'Нет подписки'}
-                      </span>
-                    </div>
-                    {u.role !== 'admin' && (
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void handleAdminQuickGrant(
-                              u.telegramId,
-                              7,
-                              'Подписка · 1 неделя',
-                            )
-                          }
-                          className="px-2.5 min-h-[34px] text-xs font-medium bg-blue-50 text-blue-700 rounded-lg"
-                        >
-                          +7 дн.
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void handleAdminQuickGrant(
-                              u.telegramId,
-                              30,
-                              'Подписка · 1 месяц',
-                            )
-                          }
-                          className="px-2.5 min-h-[34px] text-xs font-medium bg-blue-50 text-blue-700 rounded-lg"
-                        >
-                          +30 дн.
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void handleAdminQuickGrant(
-                              u.telegramId,
-                              3650,
-                              'Безлимит (навсегда)',
-                            )
-                          }
-                          className="px-2.5 min-h-[34px] text-xs font-medium bg-emerald-50 text-emerald-700 rounded-lg"
-                        >
-                          Навсегда
-                        </button>
-                        {u.activeSubscription && (
+                  {checkedCard && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className={`pt-3 border-t space-y-2.5 ${
+                        isDark ? 'border-white/10' : 'border-black/8'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-base">
+                          @{checkedCard.username}
+                        </span>
+                        <span className="font-mono text-xs font-bold tabular-nums">
+                          ≈ {checkedCard.ton} TON
+                        </span>
+                      </div>
+                      <p className={`text-xs ${mutedCls}`}>{checkedCard.note}</p>
+                      {checkedCard.status === 'free' ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleSave(checkedCard.username)}
+                            className={`ios-btn flex-1 min-h-[42px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1 ${positiveBtnCls}`}
+                          >
+                            💎 {copy.saveBtn}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleLock(checkedCard.username)}
+                            className={`ios-btn inline-flex items-center gap-1 min-h-[42px] px-3 text-xs font-semibold ${dangerBtnCls}`}
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            {copy.lockTgBtn}
+                          </button>
+                          <a
+                            href={`https://t.me/${checkedCard.username}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={`ios-btn min-h-[42px] inline-flex items-center px-3.5 text-xs font-semibold ${subBtnCls}`}
+                          >
+                            t.me
+                          </a>
+                        </div>
+                      ) : (
+                        (checkedCard.status === 'taken' ||
+                          checkedCard.status === 'fragment') && (
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => void handleAdminRevoke(u.telegramId)}
-                            className="px-2.5 min-h-[34px] text-xs font-medium bg-red-50 text-red-600 rounded-lg"
+                            onClick={() => void handleAddWatch(checkedCard.username)}
+                            className={`ios-btn w-full inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 text-xs font-semibold ${primaryBtnCls}`}
                           >
-                            Сбросить
+                            <Crosshair className="w-3.5 h-3.5" />
+                            {copy.watchBtn}: @{checkedCard.username}
                           </button>
+                        )
+                      )}
+                    </motion.div>
+                  )}
+                </section>
+
+                {/* Sniper Watchlist */}
+                <section className={`p-4 space-y-3 ${cardCls}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="ios-title text-base font-bold flex items-center gap-1.5">
+                      <Crosshair
+                        className="w-4 h-4"
+                        style={{ color: tgAccent }}
+                      />
+                      {copy.sniperTitle} ({(state.watchlist || []).length})
+                    </h2>
+                    <button
+                      type="button"
+                      disabled={busy || (state.watchlist || []).length === 0}
+                      onClick={() => void handleCheckWatchAll()}
+                      className={`ios-btn inline-flex items-center gap-1 px-3 min-h-[34px] text-[11px] font-semibold disabled:opacity-50 ${subBtnCls}`}
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      {copy.sniperCheckBtn}
+                    </button>
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!watchInput.trim()) return;
+                      void handleAddWatch(watchInput.trim());
+                    }}
+                    className="flex items-center gap-2"
+                  >
+                    <label htmlFor="miniapp-watch-input" className="sr-only">
+                      {copy.sniperPlaceholder}
+                    </label>
+                    <input
+                      id="miniapp-watch-input"
+                      type="text"
+                      maxLength={12}
+                      value={watchInput}
+                      onChange={(e) => setWatchInput(e.target.value)}
+                      placeholder={copy.sniperPlaceholder}
+                      className={`ios-btn flex-1 min-w-0 text-xs font-mono px-3.5 min-h-[42px] border ${inputCls}`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy || !watchInput.trim()}
+                      className={`ios-btn px-3.5 min-h-[42px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
+                    >
+                      {copy.sniperWatchBtn}
+                    </button>
+                  </form>
+
+                  {state.watchlist && state.watchlist.length > 0 && (
+                    <div
+                      className={`divide-y ${
+                        isDark ? 'divide-white/10' : 'divide-black/8'
+                      }`}
+                    >
+                      {state.watchlist.map((w) => (
+                        <div
+                          key={w.id}
+                          className="py-2.5 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-bold">
+                              @{w.username}
+                            </span>
+                            <span className={mutedCls}>
+                              {w.lastStatus === 'free'
+                                ? `🟢 ${copy.statusFree}`
+                                : w.lastStatus === 'fragment'
+                                  ? `🟣 ${copy.statusFragment}`
+                                  : w.lastStatus === 'locked'
+                                    ? `⛔ ${copy.statusLocked}`
+                                    : w.lastStatus === 'taken'
+                                      ? `🔴 ${copy.statusTaken}`
+                                      : `⏳ ${copy.statusWait}`}
+                            </span>
+                            {typeof w.lastPriceTon === 'number' && (
+                              <span className="ios-pill px-2 py-0.5 text-[10px] font-mono font-semibold bg-emerald-500/15 text-emerald-400">
+                                {w.lastPriceTon} TON
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveWatch(w.username)}
+                            aria-label={`Remove @${w.username}`}
+                            className={`ios-btn p-2 ${mutedCls} hover:text-red-500`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* Referral Card */}
+                {state.referral && (
+                  <section className={`p-4 space-y-2.5 ${cardCls}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="ios-title text-base font-bold flex items-center gap-1.5">
+                        <Users className="w-4 h-4 text-emerald-500" />
+                        {copy.referralTitle} (+{state.referral.bonusDays} {copy.daysUnit})
+                      </h2>
+                      <span className="text-xs font-mono font-semibold text-emerald-500 tabular-nums">
+                        {state.referral.count} {copy.referralInvites} · +
+                        {state.referral.daysEarned} {copy.daysUnit}
+                      </span>
+                    </div>
+                    <p className={`text-xs ${mutedCls}`}>
+                      {copy.referralSub.replace(
+                        '{days}',
+                        String(state.referral.bonusDays),
+                      )}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        aria-label="Referral link"
+                        value={state.referral.link}
+                        className={`ios-btn flex-1 min-w-0 text-xs font-mono px-3.5 min-h-[42px] border ${inputCls}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerTelegramHaptic('light');
+                          void navigator.clipboard?.writeText(state.referral.link);
+                          setCopiedRef(true);
+                          window.setTimeout(() => setCopiedRef(false), 1500);
+                        }}
+                        className={`ios-btn inline-flex items-center gap-1 px-3.5 min-h-[42px] text-xs font-semibold whitespace-nowrap ${subBtnCls}`}
+                      >
+                        {copiedRef ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-500" />
+                            {copy.copiedBtn}
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            {copy.copyBtn}
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </section>
+                )}
+              </div>
+            </motion.div>
+          )}
+
+          {/* Tab 2: Free Gems */}
+          {currentTab === 'free' && (
+            <motion.div
+              key="tab-free"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.26, ease: IOS_EASE }}
+              className="space-y-3"
+            >
+              <div className="flex items-center justify-between px-1">
+                <span className={`text-xs font-semibold ${mutedCls}`}>
+                  {copy.foundCount}:{' '}
+                  <AnimatedCounter value={state.freeGems.length} />
+                </span>
+                <a
+                  href="/api/export/pack"
+                  download="gems-pack.txt"
+                  className={`ios-pill ios-btn inline-flex items-center gap-1.5 px-3.5 min-h-[36px] text-xs font-semibold ${cardCls}`}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {copy.exportPack}
+                </a>
+              </div>
+
+              {state.freeGems.length === 0 ? (
+                <div className={`p-8 text-center text-xs ${cardCls} ${mutedCls}`}>
+                  {copy.noGemsEmpty}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {state.freeGems.map((gem) => {
+                    const badge = rarityBadge(gem.estimateTon, isDark, copy);
+                    const matchedTracker = trackerItems.find(
+                      (t) =>
+                        t.username === gem.username ||
+                        t.similarHandles.includes(gem.username),
+                    );
+                    return (
+                      <article
+                        key={gem.username}
+                        className={`ios-press-card p-4 space-y-3 ${cardCls}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerTelegramHaptic('light');
+                              setDetailLot({
+                                kind: 'gem',
+                                username: gem.username,
+                                ton: gem.estimateTon,
+                                isWord: gem.isWord,
+                                status: gem.status,
+                                note: gem.note,
+                                tracker: matchedTracker || null,
+                              });
+                            }}
+                            className="flex items-center gap-2 min-w-0 text-left"
+                          >
+                            <span className="font-mono font-bold text-base truncate">
+                              @{gem.username}
+                            </span>
+                            <span
+                              className={`ios-pill text-[10px] font-semibold px-2.5 py-0.5 border whitespace-nowrap ${badge.cls}`}
+                            >
+                              {badge.label}
+                            </span>
+                          </button>
+                          <span className="font-mono text-sm font-bold tabular-nums whitespace-nowrap">
+                            ≈ {gem.estimateTon} TON
+                          </span>
+                        </div>
+
+                        <p className={`text-xs ${mutedCls}`}>
+                          {gem.isWord ? `📖 ${copy.realWordTag}` : `🧬 ${copy.brandTag}`}{' '}
+                          · {gem.username.length} {copy.lettersWord}
+                          {isPalindromeWord(gem.username)
+                            ? ` · 🔄 ${copy.palindromeTag}`
+                            : ''}
+                          {' · '}
+                          {gem.note}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleSave(gem.username)}
+                            className={`ios-btn inline-flex items-center gap-1 px-3 min-h-[40px] text-xs font-semibold ${primaryBtnCls}`}
+                          >
+                            <Bookmark className="w-3.5 h-3.5" />
+                            {copy.saveBtn}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyUsername(gem.username)}
+                            className={`ios-btn inline-flex items-center gap-1 px-3 min-h-[40px] text-xs font-semibold ${subBtnCls}`}
+                          >
+                            {copiedGem === gem.username ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                {copy.copiedBtn}
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                {copy.copyBtn}
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSkip(gem.username)}
+                            className={`ios-btn px-3 min-h-[40px] text-xs font-semibold ${subBtnCls}`}
+                          >
+                            {copy.hideBtn}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleLock(gem.username)}
+                            className={`ios-btn inline-flex items-center gap-1 px-3 min-h-[40px] text-xs font-semibold ${dangerBtnCls}`}
+                          >
+                            <Ban className="w-3 h-3" />
+                            {copy.lockTgBtn}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerTelegramHaptic('light');
+                              setDetailLot({
+                                kind: 'gem',
+                                username: gem.username,
+                                ton: gem.estimateTon,
+                                isWord: gem.isWord,
+                                status: gem.status,
+                                note: gem.note,
+                                tracker: matchedTracker || null,
+                              });
+                            }}
+                            className="ml-auto inline-flex items-center gap-0.5 text-xs font-semibold px-2 min-h-[40px]"
+                            style={{ color: tgAccent }}
+                          >
+                            {copy.detailsBtn}
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </motion.div>
+          )}
+
+          {/* Tab 3: Fragment Price & Bid Tracker */}
+          {currentTab === 'bids' && (
+            <motion.div
+              key="tab-bids"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.26, ease: IOS_EASE }}
+              className="space-y-3.5"
+            >
+              <section className={`p-4 space-y-2 ${cardCls}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="ios-title text-base font-bold flex items-center gap-2">
+                    <TrendingDown className="w-4 h-4 text-emerald-500" />
+                    {copy.bidsHeroTitle}
+                  </h2>
+                  <button
+                    type="button"
+                    disabled={busy || (state.watchlist || []).length === 0}
+                    onClick={() => void handleCheckWatchAll()}
+                    className={`ios-pill ios-btn inline-flex items-center gap-1 px-3 min-h-[34px] text-[11px] font-semibold disabled:opacity-50 ${subBtnCls}`}
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    {copy.sniperCheckBtn}
+                  </button>
+                </div>
+                <p className={`text-xs ${mutedCls}`}>{copy.bidsHeroSub}</p>
+              </section>
+
+              {bidAlerts.length > 0 && (
+                <section className={`p-4 space-y-2.5 ${cardCls}`}>
+                  <h3 className="ios-title text-sm font-bold">
+                    {copy.bidsAlertsTitle} ({bidAlerts.length})
+                  </h3>
+                  <div className="space-y-2">
+                    {bidAlerts.map((alert) => (
+                      <div
+                        key={alert.id}
+                        className={`p-3 rounded-[16px] border flex items-center justify-between gap-3 ${
+                          isDark
+                            ? 'bg-emerald-500/12 border-emerald-400/30'
+                            : 'bg-emerald-50/80 border-emerald-200'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-sm">
+                              @{alert.username}
+                            </span>
+                            <span className="ios-pill px-2 py-0.5 text-[10px] font-mono font-bold bg-emerald-500 text-white">
+                              -{alert.dropPercent}%
+                            </span>
+                          </div>
+                          <p className={`text-xs mt-0.5 font-mono ${mutedCls}`}>
+                            {alert.previousPriceTon} TON → {alert.currentPriceTon} TON
+                            {alert.similarTo ? ` (${copy.similarLabel}: @${alert.similarTo})` : ''}
+                          </p>
+                        </div>
+                        <a
+                          href={`https://fragment.com/username/${alert.username}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={`ios-btn shrink-0 inline-flex items-center gap-1 px-3 min-h-[36px] text-xs font-semibold ${subBtnCls}`}
+                        >
+                          {copy.openFragment}
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              <section className="space-y-2.5">
+                <h3 className={`px-1 text-xs font-semibold ${mutedCls}`}>
+                  {copy.bidsTrackedTitle} ({trackerItems.length})
+                </h3>
+                {trackerItems.length === 0 ? (
+                  <div className={`p-8 text-center text-xs ${cardCls} ${mutedCls}`}>
+                    {copy.bidsEmpty}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                    {trackerItems.map((item) => (
+                      <button
+                        key={item.username}
+                        type="button"
+                        onClick={() => {
+                          triggerTelegramHaptic('light');
+                          setDetailLot({ kind: 'tracker', tracker: item });
+                        }}
+                        className={`ios-press-card w-full text-left p-4 space-y-2.5 ${cardCls}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono font-bold text-base truncate">
+                              @{item.username}
+                            </span>
+                            {item.dropPercent > 0 && (
+                              <span className="ios-pill px-2 py-0.5 text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-400">
+                                -{item.dropPercent}%
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-right font-mono">
+                            <div className="text-sm font-bold tabular-nums">
+                              {item.currentPriceTon ?? '—'} TON
+                            </div>
+                            {item.minPriceTon !== null && (
+                              <div className={`text-[10px] ${mutedCls}`}>
+                                {copy.minFloorLabel}: {item.minPriceTon} TON
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <FragmentSparkline
+                          history={item.history}
+                          isDark={isDark}
+                          dropPercent={item.dropPercent}
+                        />
+
+                        {item.similarHandles.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <span className={`text-[11px] ${mutedCls}`}>
+                              {copy.similarLabel}:
+                            </span>
+                            {item.similarHandles.map((sim) => (
+                              <span
+                                key={sim}
+                                className={`ios-pill px-2 py-0.5 text-[10px] font-mono ${subBtnCls}`}
+                              >
+                                @{sim}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </motion.div>
+          )}
+
+          {/* Tab 4: Saved */}
+          {currentTab === 'saved' && (
+            <motion.div
+              key="tab-saved"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.26, ease: IOS_EASE }}
+              className="space-y-3"
+            >
+              <div className="flex items-center justify-between px-1">
+                <span className={`text-xs font-semibold ${mutedCls}`}>
+                  {copy.savedCount}:{' '}
+                  <AnimatedCounter value={state.saved.length} />
+                </span>
+                <a
+                  href="/api/export/pack"
+                  download="gems-pack.txt"
+                  className={`ios-pill ios-btn inline-flex items-center gap-1.5 px-3.5 min-h-[36px] text-xs font-semibold ${cardCls}`}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {copy.exportPack}
+                </a>
+              </div>
+
+              <section
+                className={`divide-y ${
+                  isDark ? 'divide-white/10' : 'divide-black/8'
+                } ${cardCls}`}
+              >
+                {state.saved.length === 0 ? (
+                  <div className={`p-8 text-center text-xs ${mutedCls}`}>
+                    {copy.noSavedEmpty}
+                  </div>
+                ) : (
+                  state.saved.map((item) => (
+                    <div
+                      key={item.username}
+                      className="p-4 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 font-mono font-bold text-sm">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                          <span className="truncate">@{item.username}</span>
+                        </div>
+                        <div
+                          className={`text-xs mt-0.5 font-mono tabular-nums ${mutedCls}`}
+                        >
+                          {item.estimateTon ? `≈ ${item.estimateTon} TON` : copy.tabs.saved}
+                        </div>
+                      </div>
+                      <a
+                        href={item.link}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={`ios-btn inline-flex items-center gap-1 px-3.5 min-h-[38px] text-xs font-semibold whitespace-nowrap ${subBtnCls}`}
+                      >
+                        {copy.openLink}
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  ))
+                )}
+              </section>
+            </motion.div>
+          )}
+
+          {/* Tab 5: Admin */}
+          {currentTab === 'admin' && isAdmin && (
+            <motion.div
+              key="tab-admin"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.26, ease: IOS_EASE }}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-3.5"
+            >
+              <div className="lg:col-span-6 space-y-3.5">
+                <section className={`p-4 space-y-3 ${cardCls}`}>
+                  <h2 className="ios-title text-base font-bold">
+                    {copy.adminGrantTitle}
+                  </h2>
+                  <form onSubmit={handleAdminGrant} className="space-y-2.5">
+                    <label htmlFor="miniapp-admin-target" className="sr-only">
+                      {copy.adminTargetPh}
+                    </label>
+                    <input
+                      id="miniapp-admin-target"
+                      type="text"
+                      value={adminTarget}
+                      onChange={(e) => setAdminTarget(e.target.value)}
+                      placeholder={copy.adminTargetPh}
+                      className={`ios-btn w-full text-sm px-3.5 min-h-[44px] border ${inputCls}`}
+                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="miniapp-admin-days"
+                        type="number"
+                        min="1"
+                        value={adminDays}
+                        onChange={(e) => setAdminDays(e.target.value)}
+                        placeholder={copy.adminDaysPh}
+                        className={`ios-btn w-24 shrink-0 text-sm font-mono tabular-nums px-3 min-h-[42px] border ${inputCls}`}
+                      />
+                      <input
+                        id="miniapp-admin-plan"
+                        type="text"
+                        value={adminPlanName}
+                        onChange={(e) => setAdminPlanName(e.target.value)}
+                        placeholder={copy.adminPlanPh}
+                        className={`ios-btn flex-1 min-w-0 text-sm px-3.5 min-h-[42px] border ${inputCls}`}
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: `1 ${copy.daysUnit}`, d: '1', name: 'Тест · 1 день' },
+                        { label: `7 ${copy.daysUnit}`, d: '7', name: 'Подписка · 1 неделя' },
+                        { label: `30 ${copy.daysUnit}`, d: '30', name: 'Подписка · 1 месяц' },
+                        { label: copy.foreverLabel, d: '3650', name: 'Безлимит (навсегда)' },
+                      ].map((p) => (
+                        <button
+                          key={p.d}
+                          type="button"
+                          onClick={() => {
+                            triggerTelegramHaptic('light');
+                            setAdminDays(p.d);
+                            setAdminPlanName(p.name);
+                          }}
+                          className={`ios-pill ios-btn px-3 py-1.5 text-xs font-semibold ${subBtnCls}`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className={`ios-btn w-full inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 text-sm font-semibold disabled:opacity-50 ${primaryBtnCls}`}
+                    >
+                      <Gift className="w-4 h-4" />
+                      {copy.grantBtn}
+                    </button>
+                  </form>
+                </section>
+
+                <section className={`p-4 space-y-3 ${cardCls}`}>
+                  <h2 className="ios-title text-base font-bold flex items-center gap-1.5">
+                    <Megaphone className="w-4 h-4" style={{ color: tgAccent }} />
+                    {copy.broadcastTitle}
+                  </h2>
+                  <form onSubmit={handleAdminBroadcast} className="space-y-2.5">
+                    <textarea
+                      id="miniapp-admin-broadcast"
+                      rows={2}
+                      value={adminBroadcastText}
+                      onChange={(e) => setAdminBroadcastText(e.target.value)}
+                      placeholder={copy.broadcastPh}
+                      className={`ios-btn w-full text-xs p-3 border ${inputCls}`}
+                    />
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label="Broadcast audience"
+                        value={adminBroadcastAud}
+                        onChange={(e) =>
+                          setAdminBroadcastAud(e.target.value as BroadcastAudience)
+                        }
+                        className={`ios-btn flex-1 min-w-0 text-xs px-3 min-h-[42px] border ${inputCls}`}
+                      >
+                        <option value="all">{copy.audAll}</option>
+                        <option value="subscribed">{copy.audSub}</option>
+                        <option value="unsubscribed">{copy.audUnsub}</option>
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={busy || !adminBroadcastText.trim()}
+                        className={`ios-btn inline-flex items-center gap-1.5 px-4 min-h-[42px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {copy.sendBtn}
+                      </button>
+                    </div>
+                  </form>
+                </section>
+              </div>
+
+              <div className="lg:col-span-6 space-y-3.5">
+                <section className={`p-4 space-y-3 ${cardCls}`}>
+                  <h2 className="ios-title text-base font-bold">
+                    {copy.genKeyTitle}
+                  </h2>
+                  <form onSubmit={handleAdminGenKey} className="flex items-center gap-2">
+                    <input
+                      id="miniapp-admin-key-days"
+                      type="number"
+                      min="1"
+                      value={adminKeyDays}
+                      onChange={(e) => setAdminKeyDays(e.target.value)}
+                      className={`ios-btn w-20 text-sm font-mono tabular-nums px-3 min-h-[42px] border ${inputCls}`}
+                    />
+                    <input
+                      id="miniapp-admin-key-uses"
+                      type="number"
+                      min="1"
+                      value={adminKeyUses}
+                      onChange={(e) => setAdminKeyUses(e.target.value)}
+                      className={`ios-btn w-16 text-sm font-mono tabular-nums px-3 min-h-[42px] border ${inputCls}`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className={`ios-btn flex-1 inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      {copy.genKeyBtn}
+                    </button>
+                  </form>
+
+                  {generatedKey && (
+                    <div
+                      className={`flex items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 ${subBtnCls}`}
+                    >
+                      <span className="font-mono text-xs font-bold truncate">
+                        {generatedKey}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Copy key"
+                        onClick={() => {
+                          triggerTelegramHaptic('light');
+                          void navigator.clipboard?.writeText(generatedKey);
+                          setCopiedGenerated(true);
+                          window.setTimeout(() => setCopiedGenerated(false), 1500);
+                        }}
+                        className="p-1 shrink-0"
+                      >
+                        {copiedGenerated ? (
+                          <Check className="w-4 h-4 text-emerald-500" />
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </section>
+
+                {state.adminUsers && state.adminUsers.length > 0 && (
+                  <section
+                    className={`divide-y ${
+                      isDark ? 'divide-white/10' : 'divide-black/8'
+                    } ${cardCls}`}
+                  >
+                    <div className="px-4 py-3 text-xs font-bold">
+                      {copy.usersTitle} ({state.adminUsers.length})
+                    </div>
+                    {state.adminUsers.map((u) => (
+                      <div key={u.telegramId} className="p-3.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold truncate">
+                            @{u.username}
+                          </span>
+                          <span
+                            className={`text-xs font-semibold whitespace-nowrap ${
+                              u.activeSubscription ? 'text-emerald-500' : mutedCls
+                            }`}
+                          >
+                            {u.role === 'admin'
+                              ? copy.adminBadge
+                              : u.activeSubscription
+                                ? `${u.remainingDays} ${copy.daysUnit}`
+                                : copy.noSubText}
+                          </span>
+                        </div>
+                        {u.role !== 'admin' && (
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleAdminQuickGrant(
+                                  u.telegramId,
+                                  7,
+                                  'Подписка · 1 неделя',
+                                )
+                              }
+                              className={`ios-btn px-2.5 min-h-[34px] text-xs font-semibold ${subBtnCls}`}
+                            >
+                              +7 {copy.daysUnit}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleAdminQuickGrant(
+                                  u.telegramId,
+                                  30,
+                                  'Подписка · 1 месяц',
+                                )
+                              }
+                              className={`ios-btn px-2.5 min-h-[34px] text-xs font-semibold ${subBtnCls}`}
+                            >
+                              +30 {copy.daysUnit}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleAdminQuickGrant(
+                                  u.telegramId,
+                                  3650,
+                                  'Безлимит (навсегда)',
+                                )
+                              }
+                              className={`ios-btn px-2.5 min-h-[34px] text-xs font-semibold ${positiveBtnCls}`}
+                            >
+                              {copy.foreverLabel}
+                            </button>
+                            {u.activeSubscription && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleAdminRevoke(u.telegramId)}
+                                className={`ios-btn px-2.5 min-h-[34px] text-xs font-semibold ${dangerBtnCls}`}
+                              >
+                                {copy.revokeBtn}
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
-                    )}
+                    ))}
+                  </section>
+                )}
+              </div>
+            </motion.div>
+          )}
+
+
+        </AnimatePresence>
+      </div>
+
+      {/* Telegram Stories Card Generator Modal */}
+      <BottomSheet
+        open={storiesCard !== null}
+        onClose={() => setStoriesCard(null)}
+        title={copy.storiesBtn}
+        subtitle="Share rare username card to Telegram Stories"
+        isDark={isDark}
+      >
+        {storiesCard && (
+          <div className="space-y-4">
+            <div
+              className="p-6 rounded-[24px] text-white text-center space-y-4 shadow-2xl relative overflow-hidden"
+              style={{
+                background: 'linear-gradient(135deg, #0A84FF, #5E5CE6, #BF5AF2)',
+              }}
+            >
+              <div className="absolute inset-0 bg-black/20 backdrop-blur-[2px]" />
+              <div className="relative z-10 space-y-2">
+                <span className="ios-pill px-3 py-1 text-[10px] font-mono font-bold bg-white/20 text-white uppercase tracking-wider">
+                  Gem Hunter · Verified
+                </span>
+                <div className="font-mono text-2xl font-black tracking-tight">
+                  @{storiesCard.username}
+                </div>
+                <div className="text-sm font-bold text-amber-300">
+                  ≈ {storiesCard.ton} TON Valuation
+                </div>
+                <p className="text-xs text-white/80 max-w-xs mx-auto">
+                  {storiesCard.note}
+                </p>
+              </div>
+              <div className="relative z-10 pt-2 border-t border-white/20 text-[11px] font-mono text-white/90">
+                Find rare usernames: t.me/Rareusersfindbot
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                triggerTelegramHaptic('success');
+                void navigator.clipboard?.writeText(
+                  `💎 Rare Gem @${storiesCard.username} (≈ ${storiesCard.ton} TON)! Check via t.me/Rareusersfindbot`,
+                );
+                setNotice('Card copied for Telegram Stories!');
+                setStoriesCard(null);
+              }}
+              className={`ios-btn w-full min-h-[48px] text-xs font-semibold ${primaryBtnCls}`}
+            >
+              📋 Copy Story Card & Link
+            </button>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Floating Glass Tab Bar */}
+      <nav
+        aria-label="Floating Tab Bar"
+        className="fixed bottom-3 inset-x-0 z-40 px-3 pb-safe pointer-events-none"
+      >
+        <div
+          role="tablist"
+          className={`pointer-events-auto max-w-md mx-auto h-[58px] p-1 flex items-center gap-1 ${
+            isDark ? 'ios-glass-bar-dark' : 'ios-glass-bar-light'
+          }`}
+        >
+          {tabItems.map((tab) => {
+            const active = currentTab === tab.id;
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`miniapp-tab-${tab.id}`}
+                onClick={() => {
+                  triggerTelegramHaptic('light');
+                  setActiveTab(tab.id);
+                }}
+                className={`relative flex-1 min-w-0 h-full rounded-[999px] flex flex-col items-center justify-center gap-0.5 px-1 transition-colors ${
+                  active
+                    ? isDark
+                      ? 'text-white'
+                      : 'text-black font-semibold'
+                    : isDark
+                      ? 'text-white/45 hover:text-white/80'
+                      : 'text-black/45 hover:text-black/80'
+                }`}
+              >
+                {active && (
+                  <motion.div
+                    layoutId="floating-tab-pill"
+                    transition={IOS_SPRING}
+                    className={`absolute inset-0 rounded-[999px] ${
+                      isDark
+                        ? 'bg-white/[0.18] border border-white/[0.22] shadow-[0_4px_16px_rgba(255,255,255,0.08)]'
+                        : 'bg-black/[0.08] border border-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.06)]'
+                    }`}
+                  />
+                )}
+                <div className="relative z-10 flex items-center justify-center">
+                  <Icon
+                    className="w-4 h-4"
+                    style={active ? { color: tgAccent } : undefined}
+                  />
+                  {typeof tab.badge === 'number' && tab.badge > 0 && (
+                    <span
+                      className="ml-1 text-[10px] font-mono font-bold tabular-nums opacity-85"
+                      style={active ? { color: tgAccent } : undefined}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </div>
+                <span className="relative z-10 text-[10px] font-semibold leading-none truncate max-w-full">
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Subscription Bottom Sheet */}
+      <BottomSheet
+        open={paySheetOpen}
+        onClose={() => setPaySheetOpen(false)}
+        title={copy.sheetPayTitle}
+        subtitle={copy.sheetPaySub}
+        isDark={isDark}
+      >
+        {renderSubscriptionCards()}
+      </BottomSheet>
+
+      {/* Gem / Fragment Lot Detail Bottom Sheet */}
+      <BottomSheet
+        open={detailLot !== null}
+        onClose={() => setDetailLot(null)}
+        title={
+          detailLot
+            ? `@${detailLot.kind === 'gem' ? detailLot.username : detailLot.tracker.username}`
+            : ''
+        }
+        subtitle={copy.sheetLotSub}
+        isDark={isDark}
+      >
+        {detailLot && (
+          <div className="space-y-4">
+            {detailLot.kind === 'gem' ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-xs font-semibold ${mutedCls}`}>
+                    {detailLot.isWord ? copy.realWordTag : copy.brandTag} ·{' '}
+                    {detailLot.username.length} {copy.lettersWord}
+                  </span>
+                  <span className="font-mono text-lg font-bold tabular-nums">
+                    ≈ {detailLot.ton} TON
+                  </span>
+                </div>
+                <p className={`text-xs leading-relaxed ${mutedCls}`}>
+                  {detailLot.note}
+                </p>
+                {detailLot.tracker && detailLot.tracker.history.length > 0 && (
+                  <div
+                    className={`p-3.5 rounded-[18px] border space-y-2 ${
+                      isDark
+                        ? 'bg-white/[0.05] border-white/10'
+                        : 'bg-black/[0.03] border-black/8'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span>
+                        {copy.similarLabel}: @{detailLot.tracker.username}
+                      </span>
+                      <span className="font-mono">
+                        {detailLot.tracker.currentPriceTon} TON
+                      </span>
+                    </div>
+                    <FragmentSparkline
+                      history={detailLot.tracker.history}
+                      isDark={isDark}
+                      dropPercent={detailLot.tracker.dropPercent}
+                    />
                   </div>
-                ))}
-              </section>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleSave(detailLot.username);
+                      setDetailLot(null);
+                    }}
+                    className={`ios-btn min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${primaryBtnCls}`}
+                  >
+                    <Bookmark className="w-4 h-4" />
+                    {copy.saveBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => copyUsername(detailLot.username)}
+                    className={`ios-btn min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${subBtnCls}`}
+                  >
+                    <Copy className="w-4 h-4" />
+                    {copiedGem === detailLot.username ? copy.copiedBtn : copy.copyBtn}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={`https://t.me/${detailLot.username}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`ios-btn min-h-[42px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${subBtnCls}`}
+                  >
+                    t.me
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                  <a
+                    href={`https://fragment.com/username/${detailLot.username}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`ios-btn min-h-[42px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${subBtnCls}`}
+                  >
+                    {copy.openFragment}
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-xs font-semibold ${mutedCls}`}>
+                    {copy.minFloorLabel}: {detailLot.tracker.minPriceTon ?? '—'} TON
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {detailLot.tracker.dropPercent > 0 && (
+                      <span className="ios-pill px-2.5 py-0.5 text-xs font-mono font-bold bg-emerald-500 text-white">
+                        -{detailLot.tracker.dropPercent}%
+                      </span>
+                    )}
+                    <span className="font-mono text-lg font-bold tabular-nums">
+                      {detailLot.tracker.currentPriceTon ?? '—'} TON
+                    </span>
+                  </div>
+                </div>
+                <FragmentSparkline
+                  history={detailLot.tracker.history}
+                  isDark={isDark}
+                  dropPercent={detailLot.tracker.dropPercent}
+                />
+                {detailLot.tracker.similarHandles.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`text-xs ${mutedCls}`}>
+                      {copy.similarLabel}:
+                    </span>
+                    {detailLot.tracker.similarHandles.map((s) => (
+                      <span
+                        key={s}
+                        className={`ios-pill px-2.5 py-1 text-xs font-mono ${subBtnCls}`}
+                      >
+                        @{s}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleAddWatch(detailLot.tracker.username);
+                      setDetailLot(null);
+                    }}
+                    className={`ios-btn min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${primaryBtnCls}`}
+                  >
+                    <Crosshair className="w-4 h-4" />
+                    {copy.watchBtn}
+                  </button>
+                  <a
+                    href={`https://fragment.com/username/${detailLot.tracker.username}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`ios-btn min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${subBtnCls}`}
+                  >
+                    {copy.openFragment}
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              </>
             )}
           </div>
         )}
-      </div>
+      </BottomSheet>
+
+      {/* Apple Spotlight Liquid Glass User Reveal Modal */}
+      <AppleSpotlight
+        open={spotlightOpen}
+        onClose={() => setSpotlightOpen(false)}
+        isDark={isDark}
+        onSearch={handleSpotlightLookup}
+        onSave={handleSave}
+        onWatch={handleAddWatch}
+        onLock={handleLock}
+        onShareStory={(lot) => setStoriesCard(lot)}
+        primaryBtnCls={primaryBtnCls}
+        subBtnCls={subBtnCls}
+        positiveBtnCls={positiveBtnCls}
+        dangerBtnCls={dangerBtnCls}
+        lang={lang}
+        copy={copy}
+      />
     </div>
   );
 }

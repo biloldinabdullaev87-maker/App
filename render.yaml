@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: gem-hunter-paybot
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npx tsx server.ts
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_ADMIN_ID
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CRYPTOBOT_API_TOKEN
+        sync: false
+      - key: MINI_APP_URL
+        sync: false

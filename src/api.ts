@@ -1,12 +1,16 @@
 import type {
   BotAction,
+  BotLang,
   BotStoreData,
   BroadcastAudience,
   CryptoInvoiceRecord,
+  FragmentBidAlert,
+  FragmentPricePoint,
   GemCardPayload,
   BotInlineButton,
   PersonalFilterConfig,
   TariffPlan,
+  UsernameLengthMode,
   UsernamePattern,
   WatchlistEntry,
 } from './bot/types';
@@ -223,6 +227,7 @@ export function runLiveSimulatorFind(payload: {
   minTon: number;
   wordsOnly: boolean;
   pattern?: UsernamePattern;
+  lengthMode?: UsernameLengthMode;
   prefix?: string;
   mask?: string;
 }): Promise<{
@@ -251,6 +256,17 @@ export function runLiveSimulatorCheck(
   });
 }
 
+export interface FragmentTrackerItem {
+  username: string;
+  currentPriceTon: number | null;
+  previousPriceTon: number | null;
+  minPriceTon: number | null;
+  dropPercent: number;
+  status: string;
+  history: FragmentPricePoint[];
+  similarHandles: string[];
+}
+
 export interface MiniAppState {
   botName: string;
   botUsername?: string;
@@ -260,23 +276,39 @@ export interface MiniAppState {
     username: string;
     firstName: string;
     role: 'user' | 'admin';
+    lang?: BotLang;
     activeSubscription: boolean;
     remainingDays: number;
     subscriptionExpiresAt: string | null;
     activePlanName: string | null;
     freeSearchesLeft: number;
     totalSearches: number;
+    xp?: number;
+    level?: number;
+    achievements?: { id: string; title: string; description: string; unlocked: boolean }[];
   };
+  transactions?: { id: string; title: string; amount: string; date: string; status: 'success' | 'pending' | 'failed' }[];
   personalFilter: PersonalFilterConfig;
   effectiveFilter: {
     minTon: number;
     wordsOnly: boolean;
     pattern: UsernamePattern;
+    lengthMode?: UsernameLengthMode;
     prefix: string;
     mask?: string;
     notifyOnFind: boolean;
   };
   watchlist: WatchlistEntry[];
+  fragmentTracker?: FragmentTrackerItem[];
+  fragmentAlerts?: FragmentBidAlert[];
+  leaderboard?: {
+    telegramId: string;
+    username: string;
+    firstName: string;
+    xp: number;
+    level: number;
+    searches: number;
+  }[];
   referral: {
     link: string;
     count: number;
