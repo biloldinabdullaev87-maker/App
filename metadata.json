@@ -1,0 +1,6 @@
+{
+  "name": "PackFind PayBot",
+  "description": "Конструктор и панель управления платным Telegram-ботом для поиска по пачке юзов с поддержкой тарифов, ключей доступа и Telegram Stars.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
