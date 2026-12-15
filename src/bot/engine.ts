@@ -72,7 +72,8 @@ export function getRemainingDays(
   return Math.ceil(diff / 86_400_000);
 }
 
-export const DEFAULT_MINI_APP_URL = '';
+export const DEFAULT_MINI_APP_URL =
+  'https://app-production-b41113bc.up.railway.app/miniapp';
 export const DAILY_CHECKS_LIMIT_FREE = 5;
 export const DAILY_CHECKS_LIMIT_PAID = 25;
 
@@ -167,6 +168,9 @@ export function resolveEffectiveMiniAppUrl(
   }
   if (isPublicHttpsMiniAppUrl(storeMiniAppUrl)) {
     return normalizeMiniAppUrl(storeMiniAppUrl);
+  }
+  if (isPublicHttpsMiniAppUrl(DEFAULT_MINI_APP_URL)) {
+    return normalizeMiniAppUrl(DEFAULT_MINI_APP_URL);
   }
   return '';
 }

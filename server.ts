@@ -9,6 +9,7 @@ import {
   buildExportPackContent,
   buildReferralLink,
   buildRenewalReminderPayload,
+  DEFAULT_MINI_APP_URL,
   DEFAULT_PERSONAL_FILTER,
   ensurePersonalFilter,
   findUsersNeedingRenewalReminder,
@@ -112,11 +113,17 @@ const EFFECT_PARTY_ID = '5046509860389126442';
 
 let detectedPublicMiniAppUrl = '';
 
-function isPublicHttpsUrl(url: string): boolean {
+function isPublicHttpsUrl(url?: string | null): boolean {
   return isPublicHttpsMiniAppUrl(url);
 }
 
 function deriveSharedCandidateUrl(): string {
+  if (isPublicHttpsUrl(store?.settings?.miniAppUrl)) {
+    return normalizeMiniAppUrl(store.settings.miniAppUrl);
+  }
+  if (isPublicHttpsUrl(DEFAULT_MINI_APP_URL)) {
+    return normalizeMiniAppUrl(DEFAULT_MINI_APP_URL);
+  }
   if (isPublicHttpsUrl(ENV_SHARED_URL)) {
     return normalizeMiniAppUrl(ENV_SHARED_URL);
   }
@@ -341,6 +348,7 @@ function resolvePublicMiniAppUrl(): string {
   const custom = (store.settings.miniAppUrl || '').trim();
   if (isPublicHttpsUrl(custom)) return normalizeMiniAppUrl(custom);
   if (isPublicHttpsUrl(ENV_MINI_APP_URL)) return normalizeMiniAppUrl(ENV_MINI_APP_URL);
+  if (isPublicHttpsUrl(DEFAULT_MINI_APP_URL)) return normalizeMiniAppUrl(DEFAULT_MINI_APP_URL);
   if (APP_URL) {
     const candidate = normalizeMiniAppUrl(APP_URL);
     if (isPublicHttpsUrl(candidate)) return candidate;

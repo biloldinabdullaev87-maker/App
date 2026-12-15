@@ -266,8 +266,7 @@ test('admin /grant, /genkey custom duration, and /revoke manage any subscription
   assert.equal(privateAppRes.actions[0].type, 'send_message');
   if (privateAppRes.actions[0].type === 'send_message') {
     const allButtons = privateAppRes.actions[0].buttons?.flat() || [];
-    assert.equal(allButtons.some((b) => Boolean(b.webAppUrl)), false);
-    assert.equal(allButtons.some((b) => b.callbackData === 'cmd:find'), true);
+    assert.equal(allButtons.some((b) => Boolean(b.webAppUrl)), true);
   }
 });
 
