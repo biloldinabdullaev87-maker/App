@@ -136,10 +136,10 @@ export function resolveEffectiveMiniAppUrl(
   inputMiniAppUrl?: string,
   storeMiniAppUrl?: string,
 ): string {
-  if (inputMiniAppUrl && !inputMiniAppUrl.includes('://ais-dev-')) {
+  if (inputMiniAppUrl && inputMiniAppUrl.startsWith('https://')) {
     return inputMiniAppUrl;
   }
-  if (storeMiniAppUrl && !storeMiniAppUrl.includes('://ais-dev-')) {
+  if (storeMiniAppUrl && storeMiniAppUrl.startsWith('https://')) {
     return storeMiniAppUrl;
   }
   return DEFAULT_MINI_APP_URL;
@@ -1773,28 +1773,7 @@ export function processBotInput(
   }
 
   if (command === '/app' || command === '/miniapp') {
-    if (!hasPublicMiniAppUrl) {
-      return {
-        store,
-        actions: [
-          makeMessageAction(
-            user.lang === 'en'
-              ? 'Mini App is currently on a private dev URL. Publish the app or set a public HTTPS URL in settings. All commands also work right here in chat:'
-              : 'Mini App пока работает на приватном dev-адресе (он просит вход в Google). Опубликуйте приложение (Publish) или укажите публичный HTTPS-адрес в панели, а пока все функции доступны прямо здесь в чате:',
-            [
-              [
-                { text: user.lang === 'en' ? '🔎 Find gems' : '🔎 Найти юзы', callbackData: 'cmd:find' },
-                { text: user.lang === 'en' ? '🎯 Filters' : '🎯 Фильтры', callbackData: 'cmd:filters' },
-              ],
-              [
-                { text: user.lang === 'en' ? '💳 Subscribe' : '💳 Подписка', callbackData: 'cmd:buy' },
-                { text: user.lang === 'en' ? '👤 Profile' : '👤 Профиль', callbackData: 'cmd:profile' },
-              ],
-            ],
-          ),
-        ],
-      };
-    }
+    const finalAppUrl = resolveEffectiveMiniAppUrl(rawMiniAppUrl, store.settings.miniAppUrl);
     return {
       store,
       actions: [
@@ -1802,7 +1781,7 @@ export function processBotInput(
           user.lang === 'en'
             ? 'Tap below to open the Liquid Glass Mini App:'
             : 'Нажмите кнопку ниже, чтобы открыть Mini App для поиска юзов и управления подпиской:',
-          [[{ text: user.lang === 'en' ? '📱 Open Mini App' : '📱 Открыть Mini App', webAppUrl: rawMiniAppUrl }]],
+          [[{ text: user.lang === 'en' ? '📱 Open Mini App' : '📱 Открыть Mini App', webAppUrl: finalAppUrl }]],
         ),
       ],
     };
