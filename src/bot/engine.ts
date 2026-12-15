@@ -19,6 +19,7 @@ import {
   formatFiltersText,
   formatGemCardText,
   formatPackResultsText,
+  formatProfileText,
   formatReferralText,
   formatRichMessageHtml,
   formatTariffsText,
@@ -69,6 +70,171 @@ export function getRemainingDays(
   const diff = new Date(user.subscriptionExpiresAt).getTime() - now.getTime();
   if (diff <= 0) return 0;
   return Math.ceil(diff / 86_400_000);
+}
+
+export const DEFAULT_MINI_APP_URL =
+  'https://app-production-b41113bc.up.railway.app';
+export const DAILY_CHECKS_LIMIT_FREE = 5;
+export const DAILY_CHECKS_LIMIT_PAID = 25;
+
+export interface UserDailyLimitInfo {
+  used: number;
+  remaining: number;
+  max: number;
+  resetsAt: Date;
+  isExceeded: boolean;
+  hasSubscription: boolean;
+}
+
+export function getUserDailyLimitInfo(
+  user: BotUser,
+  now: Date = new Date(),
+): UserDailyLimitInfo {
+  const isSubscribed = hasActiveSubscription(user, now);
+  const max = isSubscribed ? DAILY_CHECKS_LIMIT_PAID : DAILY_CHECKS_LIMIT_FREE;
+
+  let resetTime = user.dailyChecksResetAt
+    ? new Date(user.dailyChecksResetAt).getTime()
+    : 0;
+  if (!resetTime || now.getTime() >= resetTime) {
+    user.dailyChecksCount = 0;
+    user.dailyChecksResetAt = new Date(
+      now.getTime() + 24 * 60 * 60 * 1000,
+    ).toISOString();
+    resetTime = new Date(user.dailyChecksResetAt).getTime();
+  }
+
+  const used = user.dailyChecksCount ?? 0;
+  const remaining = Math.max(0, max - used);
+  const isExceeded = remaining <= 0;
+
+  return {
+    used,
+    remaining,
+    max,
+    resetsAt: new Date(resetTime),
+    isExceeded,
+    hasSubscription: isSubscribed,
+  };
+}
+
+export function consumeDailyCheck(
+  user: BotUser,
+  now: Date = new Date(),
+): UserDailyLimitInfo {
+  const info = getUserDailyLimitInfo(user, now);
+  if (!info.isExceeded) {
+    user.dailyChecksCount = (user.dailyChecksCount ?? 0) + 1;
+    info.used = user.dailyChecksCount;
+    info.remaining = Math.max(0, info.max - info.used);
+    info.isExceeded = info.remaining <= 0;
+  }
+  return info;
+}
+
+export function resolveEffectiveMiniAppUrl(
+  inputMiniAppUrl?: string,
+  storeMiniAppUrl?: string,
+): string {
+  if (inputMiniAppUrl && !inputMiniAppUrl.includes('://ais-dev-')) {
+    return inputMiniAppUrl;
+  }
+  if (storeMiniAppUrl && !storeMiniAppUrl.includes('://ais-dev-')) {
+    return storeMiniAppUrl;
+  }
+  return DEFAULT_MINI_APP_URL;
+}
+
+export function formatMainMenuText(opts: {
+  user: BotUser;
+  store: BotStoreData;
+  now?: Date;
+}): string {
+  const now = opts.now ?? new Date();
+  const limitInfo = getUserDailyLimitInfo(opts.user, now);
+  const isSub = limitInfo.hasSubscription;
+  const subStatus = isSub
+    ? `Активна (${getRemainingDays(opts.user, now)} дн.)`
+    : 'Базовый доступ';
+
+  return [
+    '💎 **Gem Hunter · Главное меню**',
+    '━━━━━━━━━━',
+    `• **Пользователь:** @${opts.user.username}`,
+    `• **Статус подписки:** ${subStatus}`,
+    `• **Лимит оценок ИИ:** ${limitInfo.remaining} из ${limitInfo.max} на сегодня`,
+    `• **Сохранено юзов:** ${opts.store.saved.length}`,
+    '━━━━━━━━━━',
+    'Выберите действие кнопками ниже или отправьте команду/юзернейм прямо в чат:',
+  ].join('\n');
+}
+
+export function buildMainMenuButtons(
+  store: BotStoreData,
+  user: BotUser,
+  miniAppUrl?: string,
+): BotInlineButton[][] {
+  const effectiveMiniApp = resolveEffectiveMiniAppUrl(
+    miniAppUrl,
+    store.settings.miniAppUrl,
+  );
+  const isEn = user.lang === 'en';
+
+  if (isEn) {
+    return [
+      [
+        { text: '💎 Evaluate handle', callbackData: 'cmd:check_menu' },
+        { text: '🔎 Find gems', callbackData: 'cmd:find' },
+      ],
+      [
+        { text: '🎭 Masks & Filters', callbackData: 'cmd:filters' },
+        { text: '🎯 Sniper /watch', callbackData: 'cmd:watchlist' },
+      ],
+      [
+        { text: '💳 Subscribe (Stars / USDT)', callbackData: 'cmd:buy' },
+        { text: '🤖 AI Assistant', callbackData: 'cmd:ai_info' },
+      ],
+      [{ text: '📱 Open Mini App', webAppUrl: effectiveMiniApp }],
+      [
+        { text: '👤 Profile', callbackData: 'cmd:profile' },
+        { text: '🤝 Invite (+3d)', callbackData: 'cmd:ref' },
+      ],
+      [
+        { text: '📄 Export .txt', callbackData: 'cmd:export' },
+        { text: '❓ Help', callbackData: 'cmd:help' },
+      ],
+      ...(user.role === 'admin'
+        ? [[{ text: '👑 Admin Panel', callbackData: 'cmd:admin' }]]
+        : []),
+    ];
+  }
+
+  return [
+    [
+      { text: '💎 Оценить юзернейм', callbackData: 'cmd:check_menu' },
+      { text: '🔎 Найти юзы', callbackData: 'cmd:find' },
+    ],
+    [
+      { text: '🎭 Маски и фильтры', callbackData: 'cmd:filters' },
+      { text: '🎯 Снайпер /watch', callbackData: 'cmd:watchlist' },
+    ],
+    [
+      { text: '💳 Подписка (Stars / USDT)', callbackData: 'cmd:buy' },
+      { text: '🤖 ИИ-помощник', callbackData: 'cmd:ai_info' },
+    ],
+    [{ text: '📱 Открыть Mini App', webAppUrl: effectiveMiniApp }],
+    [
+      { text: '👤 Профиль', callbackData: 'cmd:profile' },
+      { text: '🤝 Друзья (+3 дн.)', callbackData: 'cmd:ref' },
+    ],
+    [
+      { text: '📄 Экспорт .txt', callbackData: 'cmd:export' },
+      { text: '❓ Помощь', callbackData: 'cmd:help' },
+    ],
+    ...(user.role === 'admin'
+      ? [[{ text: '👑 Админ: управление', callbackData: 'cmd:admin' }]]
+      : []),
+  ];
 }
 
 const SEED_USER_IDS = new Set(['100200300', '100200301', '100200302']);
@@ -199,7 +365,7 @@ export function getTariffUsdtPrice(tariff: TariffPlan): number {
 }
 
 export function buildBuyButtons(tariffs: TariffPlan[]): BotInlineButton[][] {
-  return tariffs
+  const rows = tariffs
     .filter((t) => t.active)
     .map((t) => [
       {
@@ -211,6 +377,8 @@ export function buildBuyButtons(tariffs: TariffPlan[]): BotInlineButton[][] {
         callbackData: `cpay:${t.id}`,
       },
     ]);
+  rows.push([{ text: '◀️ Главное меню', callbackData: 'cmd:menu' }]);
+  return rows;
 }
 
 function buildSettingsButtons(store: BotStoreData): BotInlineButton[][] {
@@ -350,6 +518,7 @@ function buildPersonalFiltersButtons(
       { text: '🔎 Искать сейчас', callbackData: 'cmd:find' },
       { text: '♻️ Сбросить всё', callbackData: 'flt:reset' },
     ],
+    [{ text: '◀️ Главное меню', callbackData: 'cmd:menu' }],
   ];
 }
 
@@ -1039,6 +1208,57 @@ export function processBotInput(
   // Handle inline callback buttons
   if (input.callbackData) {
     const cb = input.callbackData.trim();
+    if (cb === 'cmd:menu') {
+      const text = formatMainMenuText({ user, store, now });
+      const buttons = buildMainMenuButtons(store, user, input.miniAppUrl);
+      return {
+        store,
+        actions: [makeEditAction(text, buttons)],
+      };
+    }
+    if (cb === 'cmd:check_menu') {
+      const limitInfo = getUserDailyLimitInfo(user, now);
+      const text = [
+        '💎 **Оценка юзернейма (Gemini 4 Hydrogen)**',
+        '━━━━━━━━━━',
+        '• **Как проверить:** отправьте в чат <code>/check слово</code> (например: <code>/check aurora</code>)',
+        '• **Анализ нейросети:** длина, благозвучие, категория, ориентир ценности в TON и вердикт',
+        `• **Ваш лимит оценок:** ${limitInfo.remaining} из ${limitInfo.max} на сегодня`,
+        '━━━━━━━━━━',
+        '• **Liquid Glass Mini App:** также доступен быстрый чек в приложении:',
+      ].join('\n');
+      const effMiniApp = resolveEffectiveMiniAppUrl(
+        input.miniAppUrl,
+        store.settings.miniAppUrl,
+      );
+      return {
+        store,
+        actions: [
+          makeEditAction(text, [
+            [{ text: '📱 Открыть Mini App', webAppUrl: effMiniApp }],
+            [{ text: '◀️ Главное меню', callbackData: 'cmd:menu' }],
+          ]),
+        ],
+      };
+    }
+    if (cb === 'cmd:ai_info') {
+      const text = [
+        '🤖 **ИИ-ассистент (Gemini 4 Hydrogen)**',
+        '━━━━━━━━━━',
+        '• **Возможности:** подбор редких юзернеймов, консультация по нишам и Fragment',
+        '• **Как общаться:** просто напишите любое сообщение без слеша (/) прямо в чат',
+        '• **Сохранение:** сообщения живого диалога с ИИ остаются в истории переписки',
+        '• **Команда:** <code>/ask ваш вопрос</code>',
+      ].join('\n');
+      return {
+        store,
+        actions: [
+          makeEditAction(text, [
+            [{ text: '◀️ Главное меню', callbackData: 'cmd:menu' }],
+          ]),
+        ],
+      };
+    }
     if (cb === 'cmd:find') {
       return handleFind(store, user, '', now);
     }
@@ -1234,7 +1454,11 @@ export function processBotInput(
     if (cb === 'cmd:help') {
       return {
         store,
-        actions: [makeMessageAction(store.settings.texts.help)],
+        actions: [
+          makeMessageAction(store.settings.texts.help, [
+            [{ text: '◀️ Главное меню', callbackData: 'cmd:menu' }],
+          ]),
+        ],
       };
     }
     if (cb.startsWith('save:')) {

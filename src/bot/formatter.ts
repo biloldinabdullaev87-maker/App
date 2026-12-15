@@ -1,5 +1,6 @@
 import { isPalindrome } from './finder/candidates.ts';
 import type {
+  AiUsernameValuation,
   BotInlineButton,
   PackEntry,
   TariffPlan,
@@ -26,8 +27,11 @@ export function toBoldItalicHtml(rawText: string): string {
 }
 
 function decorateInlineEntities(escapedLine: string): string {
+  // Convert markdown bold **text** to <b>text</b>
+  const formatted = escapedLine.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+
   // Highlight Telegram handles, slash commands, PACK-* keys, and wildcard masks with <code>
-  return escapedLine
+  return formatted
     .replace(/(^|\s)(@[a-zA-Z0-9_*]{3,32})/g, '$1<code>$2</code>')
     .replace(
       /(^|\s)(\/[a-zA-Z0-9_]+(?:\s+КЛЮЧ)?)/g,
@@ -154,33 +158,60 @@ export function formatGemCardText(opts: {
   status: 'free' | 'taken' | 'fragment' | 'locked';
   confirmed: boolean;
   note: string;
+  aiValuation?: AiUsernameValuation;
+  remainingChecks?: number;
+  maxDailyChecks?: number;
 }): string {
   const badge = getRarityBadge(opts.ton);
-  const kind = opts.isWord ? '📖 реальное слово' : '🧬 брендовый юз';
-  const pal = isPalindrome(opts.username) ? ' · 🔄 палиндром' : '';
+  const statusLabel =
+    opts.status === 'free'
+      ? opts.isWord
+        ? '🟢 Свободен (словарный)'
+        : '🟢 Свободен (бренд)'
+      : opts.status === 'fragment'
+        ? '🟣 На аукционе Fragment'
+        : opts.status === 'locked'
+          ? '⛔ Ограничен Telegram'
+          : '🔴 Занят в Telegram';
+
   const lenTag = `${opts.username.length} букв`;
+  const pal = isPalindrome(opts.username) ? ' · палиндром' : '';
+
   const lines = [
-    `${badge} · @${opts.username}`,
+    `💎 **Оценка юзернейма:** @${opts.username}`,
     `━━━━━━━━━━`,
-    `💰 Оценка: ≈ ${opts.ton} TON · 🔤 ${lenTag}`,
-    `${kind}${pal}`,
+    `• **Статус:** ${statusLabel}`,
+    `• **Оценка ценности:** ≈ ${opts.ton} TON (${badge})`,
+    `• **Длина & структура:** ${lenTag}${pal}`,
   ];
-  if (opts.status === 'free') {
-    if (opts.isWord) {
-      lines.push('🟡 На Fragment/t.me нет · проверь в ТГ (часть слов заморожена на старых банах)');
-    } else {
-      lines.push('🟢 Чистый бренд · на Fragment/t.me не найден');
+
+  if (opts.aiValuation) {
+    if (opts.aiValuation.readability) {
+      lines.push(`• **Читаемость:** ${opts.aiValuation.readability}`);
     }
-    if (!opts.confirmed) {
-      lines.push(`🔍 Проверка в ТГ: t.me/${opts.username}`);
+    if (opts.aiValuation.category) {
+      lines.push(`• **Категория:** ${opts.aiValuation.category}`);
     }
-  } else if (opts.status === 'locked') {
-    lines.push(`⛔ ${opts.note || 'Ограничен Telegram (нельзя применить)'}`);
-  } else if (opts.status === 'fragment') {
-    lines.push(`🟣 ${opts.note || 'Выставлен на Fragment'}`);
+    const verdict = opts.aiValuation.verdict || opts.aiValuation.summary;
+    if (verdict) {
+      lines.push(`• **Вердикт:** ${verdict}`);
+    }
   } else {
-    lines.push(`🔴 ${opts.note || 'Занят в Telegram'}`);
+    lines.push(`• **Категория:** ${opts.isWord ? 'Словарь' : 'Бренд'}`);
+    if (opts.note) {
+      lines.push(`• **Примечание:** ${opts.note}`);
+    }
   }
+
+  if (opts.status === 'free' && !opts.confirmed) {
+    lines.push(`• **Проверка в ТГ:** t.me/${opts.username}`);
+  }
+
+  if (typeof opts.remainingChecks === 'number') {
+    const max = opts.maxDailyChecks ?? (opts.remainingChecks > 5 ? 25 : 5);
+    lines.push(`• **Лимит оценок:** ${opts.remainingChecks} из ${max} на сегодня`);
+  }
+
   return lines.join('\n');
 }
 
@@ -195,18 +226,18 @@ export function formatFiltersText(opts: {
   hasPersonalOverride: boolean;
 }): string {
   return [
-    '🎯 Персональные фильтры и умные маски',
+    '🎯 **Фильтры и умные маски**',
     '━━━━━━━━━━',
-    `💰 Порог оценки: от ${opts.minTon} TON`,
-    `📏 Длина юза: ${lengthLabelRu(opts.lengthMode)}`,
-    `📖 Только слова: ${opts.wordsOnly ? 'Да' : 'Нет (слова + бренд)'}`,
-    `🎭 Паттерн: ${patternLabelRu(opts.pattern)}`,
-    `🔤 Начало (префикс): ${opts.prefix ? `@${opts.prefix}...` : 'любой'}`,
-    `🧩 Точная маска: ${opts.mask ? `@${opts.mask}` : 'нет'}`,
-    `🔔 Авто-уведомления: ${opts.notifyOnFind ? 'Вкл' : 'Выкл'}`,
-    `📌 Режим: ${opts.hasPersonalOverride ? 'Личный фильтр' : 'По умолчанию (общий)'}`,
+    `• **Порог оценки:** от ${opts.minTon} TON`,
+    `• **Длина юза:** ${lengthLabelRu(opts.lengthMode)}`,
+    `• **Только слова:** ${opts.wordsOnly ? 'Да' : 'Нет (слова + бренд)'}`,
+    `• **Паттерн:** ${patternLabelRu(opts.pattern)}`,
+    `• **Начало (префикс):** ${opts.prefix ? `@${opts.prefix}...` : 'любой'}`,
+    `• **Точная маска:** ${opts.mask ? `@${opts.mask}` : 'нет'}`,
+    `• **Авто-уведомления:** ${opts.notifyOnFind ? 'Включены' : 'Выключены'}`,
+    `• **Режим:** ${opts.hasPersonalOverride ? 'Личный фильтр' : 'По умолчанию'}`,
     '━━━━━━━━━━',
-    'Маска/начало: /filters k*m*t, /filters -io, /filters -lux или /filters be (сброс: /filters -)',
+    '• **Маска / сброс:** <code>/filters k*m*t</code>, <code>/filters -io</code> или <code>/filters -</code>',
   ].join('\n');
 }
 
@@ -218,15 +249,13 @@ export function formatReferralText(opts: {
 }): string {
   const bonus = opts.bonusDays ?? 3;
   return [
-    '🤝 Реферальная программа',
+    '🤝 **Реферальная программа**',
     '━━━━━━━━━━',
-    `Приглашайте друзей и получайте +${bonus} бесплатных дня за каждого друга, который оплатит подписку!`,
-    '',
-    `🔗 Ваша личная ссылка:`,
-    opts.referralLink,
+    `• **Бонус:** +${bonus} дня за каждого друга с оплаченной подпиской`,
+    `• **Приглашено с оплатой:** ${opts.referralCount} чел.`,
+    `• **Начислено дней:** +${opts.referralDaysEarned} дн.`,
     '━━━━━━━━━━',
-    `👥 Приглашено с оплатой: ${opts.referralCount}`,
-    `🎁 Начислено дней: +${opts.referralDaysEarned} дн.`,
+    `• **Ваша ссылка:** ${opts.referralLink}`,
   ].join('\n');
 }
 
@@ -237,8 +266,9 @@ export function buildGemButtons(username: string): BotInlineButton[][] {
       { text: '⏭ Пропустить', callbackData: `skip:${username}` },
     ],
     [
-      { text: '🚫 Блок в ТГ (не ставится)', callbackData: `lock:${username}` },
-      { text: '🔗 Открыть t.me', url: `https://t.me/${username}` },
+      { text: '🚫 Блок в ТГ', callbackData: `lock:${username}` },
+      { text: '🔗 t.me', url: `https://t.me/${username}` },
+      { text: '◀️ Меню', callbackData: 'cmd:menu' },
     ],
   ];
 }
@@ -246,10 +276,39 @@ export function buildGemButtons(username: string): BotInlineButton[][] {
 export function buildWatchButton(username: string): BotInlineButton[][] {
   return [
     [
-      { text: '🎯 Следить за юзом (Снайпер)', callbackData: `watch:${username}` },
-      { text: '🔗 Открыть t.me', url: `https://t.me/${username}` },
+      { text: '🎯 Следить (Снайпер)', callbackData: `watch:${username}` },
+      { text: '🔗 t.me', url: `https://t.me/${username}` },
+      { text: '◀️ Меню', callbackData: 'cmd:menu' },
     ],
   ];
+}
+
+export function formatProfileText(opts: {
+  username: string;
+  telegramId: string;
+  role: string;
+  hasSub: boolean;
+  remainingDays: number;
+  expiryDate?: string;
+  totalSearches: number;
+  remainingChecks: number;
+  maxDailyChecks: number;
+  savedCount: number;
+}): string {
+  const subLine = opts.hasSub
+    ? `Активна (${opts.remainingDays} дн. · до ${opts.expiryDate || '...' })`
+    : 'Базовый доступ (без подписки)';
+  return [
+    '👤 **Профиль пользователя**',
+    '━━━━━━━━━━',
+    `• **Юзернейм:** @${opts.username}`,
+    `• **Telegram ID:** <code>${opts.telegramId}</code>`,
+    `• **Статус:** ${opts.role === 'admin' ? '👑 Администратор' : 'Участник'}`,
+    `• **Подписка:** ${subLine}`,
+    `• **Лимит оценок:** ${opts.remainingChecks} из ${opts.maxDailyChecks} на сегодня`,
+    `• **Всего проверок:** ${opts.totalSearches}`,
+    `• **Сохранено юзов:** ${opts.savedCount}`,
+  ].join('\n');
 }
 
 export function formatPackResultsText(
@@ -278,14 +337,14 @@ export function formatPackResultsText(
 export function formatTariffsText(tariffs: TariffPlan[]): string {
   const active = tariffs.filter((t) => t.active);
   if (active.length === 0) {
-    return 'Тарифы временно недоступны. Обратитесь к администратору.';
+    return '• **Тарифы:** временно недоступны. Обратитесь к администратору.';
   }
   const lines = active.map((t) => {
     const cryptoPart =
       typeof t.usdtPrice === 'number' && t.usdtPrice > 0
         ? ` · ${t.usdtPrice} USDT`
         : '';
-    return `⭐ ${t.name} (${t.durationDays} дн.) — ${t.starsPrice} ⭐${cryptoPart}`;
+    return `• **${t.name} (${t.durationDays} дн.):** ${t.starsPrice} ⭐${cryptoPart}`;
   });
   return lines.join('\n');
 }

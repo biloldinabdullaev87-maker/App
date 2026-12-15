@@ -1,7 +1,17 @@
 import { useState } from 'react';
-import { Bot, Check, Cloud, Copy, Download, Save, Smartphone } from 'lucide-react';
+import {
+  Bot,
+  Check,
+  Cloud,
+  Copy,
+  Download,
+  KeyRound,
+  Save,
+  Smartphone,
+} from 'lucide-react';
 import { updateBotSettings, type TelegramStatus } from '../api';
 import type { BotStoreData } from '../bot/types';
+import { MagneticActionButton, SpotlightSurface } from './ui/motionPrimitives';
 
 interface Props {
   store: BotStoreData;
@@ -10,6 +20,10 @@ interface Props {
   onStatusUpdate?: (next: TelegramStatus) => void;
   onOpenMiniApp?: () => void;
 }
+
+const GOOGLE_SECRET_GUIDE = `Имя секрета: GEMINI_API_KEY
+Где взять бесплатно (без карты): https://aistudio.google.com/apikey -> Create API key
+Куда вставить: AI Studio -> Secrets (или Environment Variables на Render/Koyeb) -> Key: GEMINI_API_KEY, Value: AIzaSy...`;
 
 export function TextsAndDeploy({
   store,
@@ -50,6 +64,8 @@ export function TextsAndDeploy({
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [copiedMiniApp, setCopiedMiniApp] = useState(false);
   const [copiedHealth, setCopiedHealth] = useState(false);
+  const [copiedSecretName, setCopiedSecretName] = useState(false);
+  const [copiedSecretGuide, setCopiedSecretGuide] = useState(false);
 
   const healthUrl =
     typeof window !== 'undefined'
@@ -114,17 +130,17 @@ export function TextsAndDeploy({
       {/* Left: Bot Settings & Bold-Italic Messages */}
       <form
         onSubmit={handleSave}
-        className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-5"
+        className="lg:col-span-7 mp-panel-card p-5 space-y-5"
       >
         <div>
-          <h2 className="text-base font-semibold text-slate-900">
+          <h2 className="ios-title text-base font-bold text-[#111113] dark:text-white">
             Тексты бота, параметры /find и ИИ-чат
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-[#6E6E73] dark:text-white/55 mt-0.5">
             Обычные сообщения оформляются карточками Telegram HTML:{' '}
-            <code className="font-mono text-slate-700">&lt;b&gt;</code>,{' '}
-            <code className="font-mono text-slate-700">&lt;blockquote&gt;</code>,{' '}
-            <code className="font-mono text-slate-700">&lt;code&gt;</code>
+            <code className="font-mono text-[#111113] dark:text-white/80">&lt;b&gt;</code>,{' '}
+            <code className="font-mono text-[#111113] dark:text-white/80">&lt;blockquote&gt;</code>,{' '}
+            <code className="font-mono text-[#111113] dark:text-white/80">&lt;code&gt;</code>
           </p>
         </div>
 
@@ -132,7 +148,7 @@ export function TextsAndDeploy({
           <div>
             <label
               htmlFor="cfg-bot-name"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Название бота
             </label>
@@ -141,13 +157,13 @@ export function TextsAndDeploy({
               type="text"
               value={botName}
               onChange={(e) => setBotName(e.target.value)}
-              className="w-full min-h-[42px] text-base sm:text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm px-3 py-2"
             />
           </div>
           <div>
             <label
               htmlFor="cfg-delay"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Пауза перед ответом /find (мс)
             </label>
@@ -158,13 +174,13 @@ export function TextsAndDeploy({
               max="20000"
               value={delayMs}
               onChange={(e) => setDelayMs(e.target.value)}
-              className="w-full min-h-[42px] text-base sm:text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg tabular-nums"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm px-3 py-2 tabular-nums"
             />
           </div>
           <div>
             <label
               htmlFor="cfg-minton"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Минимальная оценка TON
             </label>
@@ -174,11 +190,11 @@ export function TextsAndDeploy({
               min="1"
               value={minTon}
               onChange={(e) => setMinTon(e.target.value)}
-              className="w-full min-h-[42px] text-base sm:text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg tabular-nums"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm px-3 py-2 tabular-nums"
             />
           </div>
           <div className="sm:col-span-2">
-            <span className="block text-xs font-medium text-slate-700 mb-1.5">
+            <span className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1.5">
               Авто-триал для новичков (/start)
             </span>
             <div className="grid grid-cols-3 gap-2 mb-2.5">
@@ -215,10 +231,8 @@ export function TextsAndDeploy({
                   key={opt.id}
                   type="button"
                   onClick={opt.onSelect}
-                  className={`py-2 px-2.5 text-xs font-medium rounded-lg border transition-colors ${
-                    opt.active
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  className={`ios-btn py-2 px-2.5 text-xs font-semibold rounded-[12px] transition-colors ${
+                    opt.active ? 'mp-btn-primary' : 'mp-btn-secondary'
                   }`}
                 >
                   {opt.label}
@@ -229,7 +243,7 @@ export function TextsAndDeploy({
               <div>
                 <label
                   htmlFor="cfg-trial"
-                  className="block text-[11px] font-medium text-slate-500 mb-1"
+                  className="block text-[11px] font-medium text-[#6E6E73] dark:text-white/55 mb-1"
                 >
                   Бесплатных поисков (шт.)
                 </label>
@@ -239,13 +253,13 @@ export function TextsAndDeploy({
                   min="0"
                   value={freeTrialSearches}
                   onChange={(e) => setFreeTrialSearches(e.target.value)}
-                  className="w-full min-h-[40px] text-base sm:text-sm px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg tabular-nums"
+                  className="mp-panel-input w-full min-h-[40px] text-base sm:text-sm px-3 py-1.5 tabular-nums"
                 />
               </div>
               <div>
                 <label
                   htmlFor="cfg-trial-hours"
-                  className="block text-[11px] font-medium text-slate-500 mb-1"
+                  className="block text-[11px] font-medium text-[#6E6E73] dark:text-white/55 mb-1"
                 >
                   Либо авто-триал (часов)
                 </label>
@@ -255,7 +269,7 @@ export function TextsAndDeploy({
                   min="0"
                   value={autoTrialHours}
                   onChange={(e) => setAutoTrialHours(e.target.value)}
-                  className="w-full min-h-[40px] text-base sm:text-sm px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg tabular-nums"
+                  className="mp-panel-input w-full min-h-[40px] text-base sm:text-sm px-3 py-1.5 tabular-nums"
                 />
               </div>
             </div>
@@ -263,7 +277,7 @@ export function TextsAndDeploy({
           <div>
             <label
               htmlFor="cfg-interval"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Интервал фонового автопоиска
             </label>
@@ -271,7 +285,7 @@ export function TextsAndDeploy({
               id="cfg-interval"
               value={autoIntervalMinutes}
               onChange={(e) => setAutoIntervalMinutes(e.target.value)}
-              className="w-full min-h-[42px] text-base sm:text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm px-3 py-2"
             >
               <option value="1">Каждую 1 мин.</option>
               <option value="5">Каждые 5 мин.</option>
@@ -283,7 +297,7 @@ export function TextsAndDeploy({
           <div>
             <label
               htmlFor="cfg-miniapp-url"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Публичный URL Mini App (необяз.)
             </label>
@@ -293,93 +307,138 @@ export function TextsAndDeploy({
               value={miniAppUrl}
               onChange={(e) => setMiniAppUrl(e.target.value)}
               placeholder="https://ваш-домен/miniapp"
-              className="w-full min-h-[42px] text-base sm:text-sm font-mono px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm font-mono px-3 py-2"
             />
           </div>
         </div>
 
         <div className="flex flex-wrap gap-6 pt-1">
-          <label className="inline-flex items-center gap-2 text-sm text-slate-800 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-sm text-[#111113] dark:text-white/90 cursor-pointer">
             <input
               type="checkbox"
               checked={paywallEnabled}
               onChange={(e) => setPaywallEnabled(e.target.checked)}
-              className="w-4 h-4 rounded border-slate-300 text-blue-700"
+              className="w-4 h-4 rounded accent-[#536DFF]"
             />
             Платный доступ (требовать подписку)
           </label>
-          <label className="inline-flex items-center gap-2 text-sm text-slate-800 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-sm text-[#111113] dark:text-white/90 cursor-pointer">
             <input
               type="checkbox"
               checked={wordsOnly}
               onChange={(e) => setWordsOnly(e.target.checked)}
-              className="w-4 h-4 rounded border-slate-300 text-blue-700"
+              className="w-4 h-4 rounded accent-[#536DFF]"
             />
             Только реальные слова (5–8 букв)
           </label>
-          <label className="inline-flex items-center gap-2 text-sm text-slate-800 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-sm text-[#111113] dark:text-white/90 cursor-pointer">
             <input
               type="checkbox"
               checked={autoEnabled}
               onChange={(e) => setAutoEnabled(e.target.checked)}
-              className="w-4 h-4 rounded border-slate-300 text-blue-700"
+              className="w-4 h-4 rounded accent-[#536DFF]"
             />
             Фоновый автопоиск (/auto)
           </label>
         </div>
 
-        {/* AI chat automation card */}
-        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
+        {/* AI chat automation card + Google API Secret Helper */}
+        <div className="rounded-[18px] bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.08] dark:border-white/[0.10] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Bot className="w-4 h-4 text-blue-700" />
-              <span className="text-xs font-bold text-slate-900">
+              <Bot className="w-4 h-4 text-[#536DFF]" />
+              <span className="text-xs font-bold text-[#111113] dark:text-white">
                 ИИ-автоответчик в чате (Gemini Free)
               </span>
             </div>
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
               Без кода и опасных тем
             </span>
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Бот отвечает на обычные вопросы и /ask через бесплатную модель
-            Gemini (нужен бесплатный{' '}
-            <code className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">
-              GEMINI_API_KEY
-            </code>{' '}
-            в Secrets). Запросы про программирование, скрипты, API и
-            опасные/незаконные темы автоматически блокируются фильтром.
+
+          <p className="text-xs text-[#6E6E73] dark:text-white/65 leading-relaxed">
+            Бот отвечает на обычные вопросы и /ask через бесплатную модель Gemini. Запросы про программирование, скрипты, API и опасные темы автоматически блокируются фильтром.
           </p>
-          <div className="flex flex-wrap gap-5 pt-1">
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+
+          {/* Ready-to-copy Google API Secret Message */}
+          <div className="rounded-[14px] bg-white/80 dark:bg-black/35 border border-black/[0.07] dark:border-white/[0.10] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-[#111113] dark:text-white/85 flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-[#536DFF]" />
+                Настройка секрета Google API
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText('GEMINI_API_KEY');
+                  setCopiedSecretName(true);
+                  window.setTimeout(() => setCopiedSecretName(false), 1500);
+                }}
+                className="ios-btn mp-btn-secondary inline-flex items-center gap-1 px-2.5 min-h-[28px] text-[11px] font-mono font-semibold rounded-[9px]"
+              >
+                {copiedSecretName ? (
+                  <Check className="w-3 h-3 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3 h-3" />
+                )}
+                GEMINI_API_KEY
+              </button>
+            </div>
+            <p className="text-[11px] font-mono leading-relaxed text-[#6E6E73] dark:text-white/65 whitespace-pre-wrap">
+              {GOOGLE_SECRET_GUIDE}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(GOOGLE_SECRET_GUIDE);
+                setCopiedSecretGuide(true);
+                window.setTimeout(() => setCopiedSecretGuide(false), 1500);
+              }}
+              className="ios-btn mp-btn-secondary inline-flex items-center gap-1.5 px-3 min-h-[32px] text-[11px] font-semibold rounded-[10px]"
+            >
+              {copiedSecretGuide ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  Скопировано
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  Скопировать инструкцию для секрета
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-5 pt-0.5">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-[#111113] dark:text-white/85 cursor-pointer">
               <input
                 type="checkbox"
                 checked={aiChatEnabled}
                 onChange={(e) => setAiChatEnabled(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-blue-700"
+                className="w-4 h-4 rounded accent-[#536DFF]"
               />
               Отвечать на обычные сообщения ИИ
             </label>
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-[#111113] dark:text-white/85 cursor-pointer">
               <input
                 type="checkbox"
                 checked={aiReplyInGroups}
                 onChange={(e) => setAiReplyInGroups(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-blue-700"
+                className="w-4 h-4 rounded accent-[#536DFF]"
               />
               Отвечать в группах (при упоминании / «?»)
             </label>
           </div>
         </div>
 
-        <div className="space-y-3 pt-2 border-t border-slate-200">
+        <div className="space-y-3 pt-2 border-t border-black/[0.07] dark:border-white/[0.09]">
           <div>
             <label
               htmlFor="txt-searching"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
-              Статус при запуске /find (удаляется при находе, заменяется при
-              промахе)
+              Статус при запуске /find (удаляется при находе, заменяется при промахе)
             </label>
             <input
               id="txt-searching"
@@ -388,14 +447,14 @@ export function TextsAndDeploy({
               onChange={(e) =>
                 setTexts({ ...texts, searching: e.target.value })
               }
-              className="w-full text-sm font-bold italic px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+              className="mp-panel-input w-full text-sm font-bold italic px-3 py-2"
             />
           </div>
 
           <div>
             <label
               htmlFor="txt-notfound"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Текст замены, если юзы не найдены
             </label>
@@ -404,14 +463,14 @@ export function TextsAndDeploy({
               type="text"
               value={texts.notFound}
               onChange={(e) => setTexts({ ...texts, notFound: e.target.value })}
-              className="w-full text-sm font-bold italic px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+              className="mp-panel-input w-full text-sm font-bold italic px-3 py-2"
             />
           </div>
 
           <div>
             <label
               htmlFor="txt-welcome"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Приветствие (/start)
             </label>
@@ -420,14 +479,14 @@ export function TextsAndDeploy({
               rows={3}
               value={texts.welcome}
               onChange={(e) => setTexts({ ...texts, welcome: e.target.value })}
-              className="w-full text-sm font-bold italic px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+              className="mp-panel-input w-full text-sm font-bold italic px-3 py-2"
             />
           </div>
 
           <div>
             <label
               htmlFor="txt-paywall"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Сообщение оплаты (если нет подписки)
             </label>
@@ -436,7 +495,7 @@ export function TextsAndDeploy({
               rows={2}
               value={texts.paywall}
               onChange={(e) => setTexts({ ...texts, paywall: e.target.value })}
-              className="w-full text-sm font-bold italic px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+              className="mp-panel-input w-full text-sm font-bold italic px-3 py-2"
             />
           </div>
         </div>
@@ -444,32 +503,34 @@ export function TextsAndDeploy({
         <div className="flex items-center justify-between gap-3 pt-2">
           <div>
             {savedNotice && (
-              <span className="text-xs font-medium text-emerald-700">
+              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                 {savedNotice}
               </span>
             )}
           </div>
-          <button
+          <MagneticActionButton
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
+            className="mp-btn-primary inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] text-sm font-semibold rounded-[14px] whitespace-nowrap"
           >
             <Save className="w-4 h-4" />
             Сохранить настройки
-          </button>
+          </MagneticActionButton>
         </div>
       </form>
 
       {/* Right: Connection Status & Export */}
-      <section className="lg:col-span-5 space-y-6">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <section className="lg:col-span-5 space-y-5">
+        <SpotlightSurface className="mp-panel-card p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="ios-title text-base font-bold text-[#111113] dark:text-white">
               Подключение к Telegram
             </h2>
             <span
-              className={`text-xs font-medium ${
-                status.tokenConfigured ? 'text-emerald-700' : 'text-amber-700'
+              className={`text-xs font-semibold ${
+                status.tokenConfigured
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-300'
               }`}
             >
               {status.tokenConfigured
@@ -480,54 +541,56 @@ export function TextsAndDeploy({
             </span>
           </div>
 
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Токен бота хранится безопасно в переменных окружения сервера
-            (раздел <strong>Secrets</strong> в AI Studio) и не передаётся в
-            браузер.
+          <p className="text-xs text-[#6E6E73] dark:text-white/60 leading-relaxed">
+            Токен бота хранится безопасно в переменных окружения сервера (раздел{' '}
+            <strong className="text-[#111113] dark:text-white">Secrets</strong> в AI
+            Studio) и не передаётся в браузер.
           </p>
 
-          <ol className="text-xs text-slate-700 space-y-2 list-decimal list-inside">
+          <ol className="text-xs text-[#6E6E73] dark:text-white/75 space-y-2 list-decimal list-inside">
             <li>
-              Создайте нового бота у <strong>@BotFather</strong> и скопируйте
-              его токен.
+              Создайте нового бота у{' '}
+              <strong className="text-[#111113] dark:text-white">@BotFather</strong>{' '}
+              и скопируйте его токен.
             </li>
             <li>
               Добавьте переменную{' '}
-              <code className="font-mono bg-slate-100 px-1 py-0.5 rounded">
+              <code className="font-mono bg-black/[0.06] dark:bg-white/[0.08] px-1.5 py-0.5 rounded text-[#111113] dark:text-white">
                 TELEGRAM_BOT_TOKEN
               </code>{' '}
-              в Secrets этого проекта, ваш ID в{' '}
-              <code className="font-mono bg-slate-100 px-1 py-0.5 rounded">
+              в Secrets, ваш ID в{' '}
+              <code className="font-mono bg-black/[0.06] dark:bg-white/[0.08] px-1.5 py-0.5 rounded text-[#111113] dark:text-white">
                 TELEGRAM_ADMIN_ID
               </code>{' '}
-              и (для оплаты криптой) токен Crypto Pay в{' '}
-              <code className="font-mono bg-slate-100 px-1 py-0.5 rounded">
+              и токен Crypto Pay в{' '}
+              <code className="font-mono bg-black/[0.06] dark:bg-white/[0.08] px-1.5 py-0.5 rounded text-[#111113] dark:text-white">
                 CRYPTOBOT_API_TOKEN
               </code>
               .
             </li>
             <li>
               После перезапуска сервер автоматически запустит бота в режиме{' '}
-              <strong>polling</strong> или по webhook.
+              <strong className="text-[#111113] dark:text-white">polling</strong>{' '}
+              или по webhook.
             </li>
           </ol>
 
-          <div className="pt-3 border-t border-slate-200">
-            <div className="text-xs font-medium text-slate-700 mb-1">
+          <div className="pt-3 border-t border-black/[0.07] dark:border-white/[0.09]">
+            <div className="text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1.5">
               URL для Webhook (если нужен webhook вместо polling)
             </div>
             <div className="flex items-center gap-2">
-              <code className="flex-1 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700 truncate">
+              <code className="mp-panel-input flex-1 text-xs font-mono px-3 py-2 truncate">
                 {status.webhookUrl}
               </code>
               <button
                 type="button"
                 onClick={() => void copyWebhook()}
                 aria-label="Скопировать URL вебхука"
-                className="p-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50"
+                className="ios-btn mp-btn-secondary p-2.5 rounded-[12px]"
               >
                 {copiedWebhook ? (
-                  <Check className="w-4 h-4 text-emerald-600" />
+                  <Check className="w-4 h-4 text-emerald-500" />
                 ) : (
                   <Copy className="w-4 h-4" />
                 )}
@@ -536,92 +599,102 @@ export function TextsAndDeploy({
           </div>
 
           {status.lastError && (
-            <p className="text-xs text-red-600 font-medium">
+            <p className="text-xs text-rose-600 dark:text-rose-400 font-semibold">
               Ошибка Telegram API: {status.lastError}
             </p>
           )}
-        </div>
+        </SpotlightSurface>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+        <SpotlightSurface className="mp-panel-card p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="ios-title text-sm font-bold text-[#111113] dark:text-white">
               Telegram Mini App (/app)
             </h3>
             <span
-              className={`text-xs font-medium ${
-                status.miniAppPublic ? 'text-emerald-700' : 'text-amber-700'
+              className={`text-xs font-semibold ${
+                status.miniAppPublic
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-300'
               }`}
             >
               {status.miniAppPublic ? 'Публичный HTTPS' : 'Приватный dev-URL'}
             </span>
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
+          <p className="text-xs text-[#6E6E73] dark:text-white/60 leading-relaxed">
             {status.miniAppPublic
               ? 'Mini App открывается без входа в Google по кнопке меню и команде /app.'
-              : 'Адрес ais-dev закрыт авторизацией Google, поэтому внутри Telegram просит вход. Можно без ПК и без оплаты загрузить код с телефона на Render / Koyeb (free tier) или опубликовать приложение (Publish) и вставить публичный HTTPS-адрес слева.'}
+              : 'Адрес ais-dev закрыт авторизацией Google, поэтому внутри Telegram просит вход. Можно без ПК загрузить код на Render / Koyeb (free tier) или опубликовать приложение (Publish) и вставить публичный HTTPS-адрес слева.'}
           </p>
           <div className="flex items-center gap-2">
-            <code className="flex-1 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700 truncate">
+            <code className="mp-panel-input flex-1 text-xs font-mono px-3 py-2 truncate">
               {status.miniAppUrl}
             </code>
             <button
               type="button"
               onClick={() => void copyMiniApp()}
               aria-label="Скопировать URL Mini App"
-              className="p-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50"
+              className="ios-btn mp-btn-secondary p-2.5 rounded-[12px]"
             >
               {copiedMiniApp ? (
-                <Check className="w-4 h-4 text-emerald-600" />
+                <Check className="w-4 h-4 text-emerald-500" />
               ) : (
                 <Copy className="w-4 h-4" />
               )}
             </button>
           </div>
           {onOpenMiniApp && (
-            <button
-              type="button"
+            <MagneticActionButton
               onClick={onOpenMiniApp}
-              className="inline-flex items-center justify-center gap-2 w-full px-4 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap"
+              className="mp-btn-primary inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 min-h-[42px] text-xs font-semibold rounded-[14px] whitespace-nowrap"
             >
               <Smartphone className="w-4 h-4" />
               Открыть превью Mini App
-            </button>
+            </MagneticActionButton>
           )}
-        </div>
+        </SpotlightSurface>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+        <SpotlightSurface className="mp-panel-card p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-              <Cloud className="w-4 h-4 text-blue-700" />
+            <h3 className="ios-title text-sm font-bold text-[#111113] dark:text-white flex items-center gap-1.5">
+              <Cloud className="w-4 h-4 text-[#536DFF]" />
               Бесплатный хостинг 24/7 + Фри ИИ (0 ₽)
             </h3>
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
               Без оплаты
             </span>
           </div>
-          <ol className="text-xs text-slate-600 space-y-1.5 list-decimal list-inside leading-relaxed">
+          <ol className="text-xs text-[#6E6E73] dark:text-white/65 space-y-1.5 list-decimal list-inside leading-relaxed">
             <li>
-              <strong>Бесплатный ИИ:</strong> возьмите бесплатный ключ{' '}
-              <code className="font-mono bg-slate-100 px-1 rounded">
+              <strong className="text-[#111113] dark:text-white">Бесплатный ИИ:</strong>{' '}
+              возьмите бесплатный ключ{' '}
+              <code className="font-mono bg-black/[0.06] dark:bg-white/[0.08] px-1 rounded text-[#111113] dark:text-white">
                 GEMINI_API_KEY
               </code>{' '}
-              в Google AI Studio — карта не нужна, используется бесплатный
-              лимит Gemini.
+              в Google AI Studio — карта не нужна.
             </li>
             <li>
-              <strong>Бесплатный сервер 24/7:</strong> загрузите проект на
-              GitHub и подключите на <strong>Render</strong> (Free Web Service),{' '}
-              <strong>Koyeb</strong> (Free Eco) или <strong>Hugging Face Spaces</strong>{' '}
+              <strong className="text-[#111113] dark:text-white">
+                Бесплатный сервер 24/7:
+              </strong>{' '}
+              загрузите проект на GitHub и подключите на{' '}
+              <strong className="text-[#111113] dark:text-white">Render</strong>,{' '}
+              <strong className="text-[#111113] dark:text-white">Koyeb</strong> или{' '}
+              <strong className="text-[#111113] dark:text-white">
+                Hugging Face Spaces
+              </strong>{' '}
               (Node.js, порт <code className="font-mono">3000</code>).
             </li>
             <li>
-              <strong>Чтобы сервер не засыпал:</strong> вставьте адрес{' '}
-              <code className="font-mono">/api/health</code> ниже в бесплатный
-              монитор <strong>UptimeRobot</strong> (пинг каждые 5 минут).
+              <strong className="text-[#111113] dark:text-white">
+                Чтобы сервер не засыпал:
+              </strong>{' '}
+              вставьте адрес <code className="font-mono">/api/health</code> ниже
+              в бесплатный монитор{' '}
+              <strong className="text-[#111113] dark:text-white">UptimeRobot</strong>.
             </li>
           </ol>
           <div className="flex items-center gap-2">
-            <code className="flex-1 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700 truncate">
+            <code className="mp-panel-input flex-1 text-xs font-mono px-3 py-2 truncate">
               {healthUrl}
             </code>
             <button
@@ -632,22 +705,22 @@ export function TextsAndDeploy({
                 window.setTimeout(() => setCopiedHealth(false), 1500);
               }}
               aria-label="Скопировать URL проверки здоровья"
-              className="p-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50"
+              className="ios-btn mp-btn-secondary p-2.5 rounded-[12px]"
             >
               {copiedHealth ? (
-                <Check className="w-4 h-4 text-emerald-600" />
+                <Check className="w-4 h-4 text-emerald-500" />
               ) : (
                 <Copy className="w-4 h-4" />
               )}
             </button>
           </div>
-        </div>
+        </SpotlightSurface>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900">
+        <SpotlightSurface className="mp-panel-card p-5 space-y-3">
+          <h3 className="ios-title text-sm font-bold text-[#111113] dark:text-white">
             Автономный запуск на своём сервере
           </h3>
-          <p className="text-xs text-slate-600 leading-relaxed">
+          <p className="text-xs text-[#6E6E73] dark:text-white/60 leading-relaxed">
             Скачайте готовый файл <code className="font-mono">packfind-bot.mjs</code>{' '}
             со словарём 5–8 буквенных слов, алгоритмом оценки TON, проверкой
             Fragment/t.me, анимацией /find и оплатой в Telegram Stars.
@@ -655,12 +728,12 @@ export function TextsAndDeploy({
           <a
             href="/api/bot/export"
             download="packfind-bot.mjs"
-            className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+            className="ios-btn mp-btn-secondary inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 min-h-[42px] text-sm font-semibold rounded-[14px] whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             Скачать packfind-bot.mjs
           </a>
-        </div>
+        </SpotlightSurface>
       </section>
     </div>
   );

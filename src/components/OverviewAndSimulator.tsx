@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Download, Send, RotateCcw, Star } from 'lucide-react';
+import { motion } from 'motion/react';
+import { Download, RotateCcw, Send, Star } from 'lucide-react';
 import {
   runLiveSimulatorCheck,
   runLiveSimulatorFind,
@@ -12,6 +13,12 @@ import type {
   BotUser,
   TariffPlan,
 } from '../bot/types';
+import { AnimatedCounter } from './miniapp/iosMotion';
+import {
+  MP_EASE,
+  MagneticActionButton,
+  SpotlightSurface,
+} from './ui/motionPrimitives';
 
 interface Props {
   store: BotStoreData;
@@ -61,13 +68,19 @@ function renderInlineTelegramTokens(
 
     if (tag === 'b') {
       nodes.push(
-        <strong key={nodeKey} className="font-bold text-slate-900">
+        <strong
+          key={nodeKey}
+          className="font-bold text-[#111113] dark:text-white"
+        >
           {renderInlineTelegramTokens(inner, nodeKey, onCodeClick)}
         </strong>,
       );
     } else if (tag === 'i') {
       nodes.push(
-        <em key={nodeKey} className="italic text-slate-600">
+        <em
+          key={nodeKey}
+          className="italic text-[#6E6E73] dark:text-white/75"
+        >
           {renderInlineTelegramTokens(inner, nodeKey, onCodeClick)}
         </em>,
       );
@@ -79,7 +92,7 @@ function renderInlineTelegramTokens(
           type="button"
           onClick={() => onCodeClick?.(codeText)}
           title="Нажмите чтобы скопировать или подставить"
-          className="inline px-1.5 py-0.5 mx-0.5 rounded bg-slate-100 hover:bg-blue-50 text-blue-700 font-mono text-[12px] font-semibold border border-slate-200/80 transition-colors cursor-pointer align-baseline"
+          className="inline px-1.5 py-0.5 mx-0.5 rounded-[8px] bg-black/[0.06] dark:bg-white/[0.10] hover:bg-[#536DFF]/15 text-[#435BFF] dark:text-[#A9B8FF] font-mono text-[12px] font-semibold border border-black/[0.08] dark:border-white/[0.12] transition-colors cursor-pointer align-baseline"
         >
           {codeText}
         </button>,
@@ -117,7 +130,7 @@ function renderTelegramHtml(
     parts.push(
       <blockquote
         key={`bq_${idx}`}
-        className="my-1.5 border-l-2 border-blue-500 bg-slate-50/90 rounded-r-lg px-3 py-2 text-[13px] text-slate-800 whitespace-pre-wrap"
+        className="my-1.5 rounded-[14px] border border-black/[0.08] dark:border-white/[0.10] bg-black/[0.04] dark:bg-white/[0.05] px-3.5 py-2.5 text-[13px] text-[#111113]/90 dark:text-white/85 whitespace-pre-wrap"
       >
         {renderInlineTelegramTokens(inner, `q_${idx}`, onCodeClick)}
       </blockquote>,
@@ -185,7 +198,7 @@ export function OverviewAndSimulator({
 
   useEffect(() => {
     const el = chatContainerRef.current;
-    if (el) {
+    if (el && messages.length > 1) {
       el.scrollTop = el.scrollHeight;
     }
   }, [messages]);
@@ -565,93 +578,95 @@ export function OverviewAndSimulator({
 
   return (
     <div className="space-y-4">
-      {/* 4-column KPI strip (2x2 crisp grid on phone, 4x1 on desktop) */}
+      {/* 4-column Bento KPI strip with Motion-Primitives SpotlightSurface */}
       <section
         aria-label="Ключевые показатели бота"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded-xl overflow-hidden"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-3"
       >
-        <div className="bg-white p-3.5 sm:p-5">
-          <div className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+        <SpotlightSurface className="mp-panel-card p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium text-[#6E6E73] dark:text-white/60 truncate">
             Проверено / В пачке
           </div>
-          <div className="mt-1.5 sm:mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
-            <span className="text-lg sm:text-2xl font-bold text-slate-900 tabular-nums">
-              {store.checks.length} · {store.pack.length}
+          <div className="mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
+            <span className="ios-title text-xl sm:text-2xl font-bold text-[#111113] dark:text-white tabular-nums">
+              <AnimatedCounter value={store.checks.length} /> ·{' '}
+              <AnimatedCounter value={store.pack.length} />
             </span>
             <button
               type="button"
               onClick={() => onNavigateTab('pack')}
-              className="self-start text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
+              className="self-start text-xs font-semibold text-[#435BFF] dark:text-[#8E9FFF] hover:underline whitespace-nowrap shrink-0"
             >
               Открыть базу
             </button>
           </div>
-        </div>
+        </SpotlightSurface>
 
-        <div className="bg-white p-3.5 sm:p-5">
-          <div className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+        <SpotlightSurface className="mp-panel-card p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium text-[#6E6E73] dark:text-white/60 truncate">
             Активных подписок
           </div>
-          <div className="mt-1.5 sm:mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
-            <span className="text-lg sm:text-2xl font-bold text-slate-900 tabular-nums">
-              {activeSubscribersCount} / {store.users.length}
+          <div className="mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
+            <span className="ios-title text-xl sm:text-2xl font-bold text-[#111113] dark:text-white tabular-nums">
+              <AnimatedCounter value={activeSubscribersCount} /> /{' '}
+              <AnimatedCounter value={store.users.length} />
             </span>
             <button
               type="button"
               onClick={() => onNavigateTab('users')}
-              className="self-start text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
+              className="self-start text-xs font-semibold text-[#435BFF] dark:text-[#8E9FFF] hover:underline whitespace-nowrap shrink-0"
             >
               Пользователи
             </button>
           </div>
-        </div>
+        </SpotlightSurface>
 
-        <div className="bg-white p-3.5 sm:p-5">
-          <div className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+        <SpotlightSurface className="mp-panel-card p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium text-[#6E6E73] dark:text-white/60 truncate">
             Порог и фильтр
           </div>
-          <div className="mt-1.5 sm:mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
-            <span className="text-lg sm:text-2xl font-bold text-slate-900 tabular-nums">
-              {store.settings.minTon} TON
+          <div className="mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
+            <span className="ios-title text-xl sm:text-2xl font-bold text-[#111113] dark:text-white tabular-nums">
+              <AnimatedCounter value={store.settings.minTon} suffix=" TON" />
             </span>
-            <span className="text-[11px] sm:text-xs text-slate-500 whitespace-nowrap">
+            <span className="text-[11px] sm:text-xs text-[#6E6E73] dark:text-white/55 whitespace-nowrap">
               {store.settings.wordsOnly ? 'Только слова' : 'Слова + бренд'}
             </span>
           </div>
-        </div>
+        </SpotlightSurface>
 
-        <div className="bg-white p-3.5 sm:p-5">
-          <div className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+        <SpotlightSurface className="mp-panel-card p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium text-[#6E6E73] dark:text-white/60 truncate">
             Выручка Stars
           </div>
-          <div className="mt-1.5 sm:mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
-            <span className="text-lg sm:text-2xl font-bold text-slate-900 tabular-nums">
-              {totalStars} ⭐
+          <div className="mt-2 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
+            <span className="ios-title text-xl sm:text-2xl font-bold text-[#111113] dark:text-white tabular-nums">
+              <AnimatedCounter value={totalStars} suffix=" ⭐" />
             </span>
             <button
               type="button"
               onClick={() => onNavigateTab('tariffs')}
-              className="self-start text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
+              className="self-start text-xs font-semibold text-[#435BFF] dark:text-[#8E9FFF] hover:underline whitespace-nowrap shrink-0"
             >
               Тарифы
             </button>
           </div>
-        </div>
+        </SpotlightSurface>
       </section>
 
       {/* Main 2-column split: Simulator + Activity Log */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left: Live Telegram Chat Simulator */}
         <section
           aria-label="Симулятор Telegram-бота"
-          className="lg:col-span-7 bg-white border border-slate-200 rounded-xl flex flex-col overflow-hidden"
+          className="lg:col-span-7 mp-panel-card flex flex-col overflow-hidden"
         >
-          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-black/[0.07] dark:border-white/[0.09] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-semibold text-slate-900">
+              <h2 className="ios-title text-sm sm:text-base font-bold text-[#111113] dark:text-white">
                 Живой тест бота в Telegram
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">
+              <p className="text-xs text-[#6E6E73] dark:text-white/55 mt-0.5 line-clamp-2">
                 Карточное HTML-оформление (цитаты, копируемые чипы, жирные заголовки) ·
                 ИИ-автоответчик чата
               </p>
@@ -664,7 +679,7 @@ export function OverviewAndSimulator({
                 id="sim-persona"
                 value={selectedUserId}
                 onChange={(e) => setSelectedUserId(e.target.value)}
-                className="flex-1 sm:flex-initial min-w-0 min-h-[40px] text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="mp-panel-input flex-1 sm:flex-initial min-w-0 min-h-[40px] text-xs font-semibold px-3 py-2"
               >
                 {store.users.map((u) => {
                   const active = isUserActive(u);
@@ -685,16 +700,16 @@ export function OverviewAndSimulator({
                 type="button"
                 onClick={resetChat}
                 aria-label="Очистить чат симулятора"
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-500 hover:text-slate-900 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shrink-0"
+                className="ios-btn mp-btn-secondary min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[12px] shrink-0"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Quick command bar (horizontal swipe on phone, wrap on desktop) */}
-          <div className="px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap">
-            <span className="text-xs text-slate-500 whitespace-nowrap shrink-0 mr-1">
+          {/* Quick command bar */}
+          <div className="px-4 sm:px-5 py-2.5 bg-black/[0.02] dark:bg-white/[0.03] border-b border-black/[0.06] dark:border-white/[0.08] flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap">
+            <span className="text-xs text-[#6E6E73] dark:text-white/50 whitespace-nowrap shrink-0 mr-1">
               Команды:
             </span>
             {[
@@ -716,7 +731,7 @@ export function OverviewAndSimulator({
                 type="button"
                 disabled={isSending}
                 onClick={() => void handleDispatch({ text: item.cmd })}
-                className="px-2.5 py-1 min-h-[30px] text-[11px] font-mono bg-white border border-slate-200 rounded-md text-slate-700 hover:border-blue-400 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="ios-btn mp-btn-secondary px-2.5 py-1 min-h-[30px] text-[11px] font-mono rounded-[10px] whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 {item.label}
               </button>
@@ -727,20 +742,23 @@ export function OverviewAndSimulator({
           <div
             ref={chatContainerRef}
             data-testid="simulator-messages"
-            className="flex-1 min-h-[320px] max-h-[410px] overflow-y-auto p-4 space-y-3 bg-slate-100/70"
+            className="flex-1 min-h-[320px] max-h-[420px] overflow-y-auto p-4 space-y-3 bg-black/[0.025] dark:bg-black/25"
           >
             {messages.map((msg) => {
               const isUser = msg.sender === 'user';
               return (
-                <div
+                <motion.div
                   key={msg.id}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, ease: MP_EASE }}
                   className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed border shadow-xs ${
+                    className={`max-w-[85%] rounded-[20px] px-4 py-2.5 text-sm leading-relaxed border backdrop-blur-xl ${
                       isUser
-                        ? 'bg-blue-700 text-white border-blue-700'
-                        : 'bg-white text-slate-900 border-slate-200'
+                        ? 'bg-[#111113]/[0.84] dark:bg-white/[0.17] text-white border-black/[0.16] dark:border-white/[0.24] shadow-[0_8px_20px_rgba(0,0,0,0.18)]'
+                        : 'bg-white/90 dark:bg-white/[0.07] text-[#111113] dark:text-[#F5F5F7] border-black/[0.07] dark:border-white/[0.10] shadow-[0_8px_24px_rgba(0,0,0,0.08)]'
                     }`}
                   >
                     {isUser ? (
@@ -754,13 +772,13 @@ export function OverviewAndSimulator({
                         }
                       })
                     ) : (
-                      <div className="whitespace-pre-wrap font-semibold text-slate-800">
+                      <div className="whitespace-pre-wrap font-semibold text-[#111113] dark:text-white/90">
                         {msg.text}
                       </div>
                     )}
 
                     {msg.documentFile && (
-                      <div className="mt-2.5 pt-2 border-t border-slate-100">
+                      <div className="mt-2.5 pt-2 border-t border-black/[0.07] dark:border-white/[0.09]">
                         <button
                           type="button"
                           onClick={() => {
@@ -775,7 +793,7 @@ export function OverviewAndSimulator({
                             a.click();
                             URL.revokeObjectURL(url);
                           }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 transition-colors"
+                          className="ios-btn mp-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-[12px]"
                         >
                           <Download className="w-3.5 h-3.5" />
                           Скачать {msg.documentFile.filename}
@@ -784,7 +802,7 @@ export function OverviewAndSimulator({
                     )}
 
                     {msg.invoiceTariff && (
-                      <div className="mt-3 pt-2.5 border-t border-slate-100">
+                      <div className="mt-3 pt-2.5 border-t border-black/[0.07] dark:border-white/[0.09]">
                         <button
                           type="button"
                           disabled={isSending}
@@ -794,9 +812,9 @@ export function OverviewAndSimulator({
                               userBubbleLabel: `Оплата ${msg.invoiceTariff?.starsPrice} ⭐ (${msg.invoiceTariff?.name})`,
                             })
                           }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-500 text-white rounded-lg hover:bg-amber-600 transition-colors whitespace-nowrap"
+                          className="ios-btn mp-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-[12px] whitespace-nowrap"
                         >
-                          <Star className="w-3.5 h-3.5" />
+                          <Star className="w-3.5 h-3.5 text-[#F5D98C] fill-[#F5D98C]" />
                           Оплатить {msg.invoiceTariff.starsPrice} ⭐ (тест)
                         </button>
                       </div>
@@ -812,7 +830,7 @@ export function OverviewAndSimulator({
                                   key={`${bIdx}_webapp`}
                                   type="button"
                                   onClick={() => onOpenMiniApp?.()}
-                                  className="px-3 py-1.5 text-xs font-medium bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-lg border border-blue-200 transition-colors whitespace-nowrap"
+                                  className="ios-btn mp-btn-primary px-3 py-1.5 text-xs font-semibold rounded-[12px] whitespace-nowrap"
                                 >
                                   {btn.text}
                                 </button>
@@ -822,7 +840,7 @@ export function OverviewAndSimulator({
                                   href={btn.url}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg border border-slate-200 transition-colors whitespace-nowrap"
+                                  className="ios-btn mp-btn-secondary px-3 py-1.5 text-xs font-medium rounded-[12px] whitespace-nowrap"
                                 >
                                   {btn.text}
                                 </a>
@@ -847,7 +865,7 @@ export function OverviewAndSimulator({
                                           : undefined,
                                     })
                                   }
-                                  className="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg border border-slate-200 transition-colors whitespace-nowrap"
+                                  className="ios-btn mp-btn-secondary px-3 py-1.5 text-xs font-medium rounded-[12px] whitespace-nowrap"
                                 >
                                   {btn.text}
                                 </button>
@@ -860,14 +878,16 @@ export function OverviewAndSimulator({
 
                     <div
                       className={`mt-1.5 flex items-center justify-end gap-2 text-[11px] tabular-nums ${
-                        isUser ? 'text-blue-100' : 'text-slate-400'
+                        isUser
+                          ? 'text-white/70'
+                          : 'text-[#6E6E73] dark:text-white/45'
                       }`}
                     >
                       {msg.edited && <span>изменено</span>}
                       <span>{msg.timestamp}</span>
                     </div>
                   </div>
-                </div>
+                </motion.div>
               );
             })}
             <div />
@@ -876,7 +896,7 @@ export function OverviewAndSimulator({
           {/* Input bar */}
           <form
             onSubmit={handleFormSubmit}
-            className="p-3 bg-white border-t border-slate-200 flex items-center gap-2"
+            className="p-3 bg-white/60 dark:bg-white/[0.03] border-t border-black/[0.07] dark:border-white/[0.09] flex items-center gap-2"
           >
             <label htmlFor="sim-input" className="sr-only">
               Команда для бота
@@ -887,66 +907,69 @@ export function OverviewAndSimulator({
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               placeholder="Напишите вопрос ИИ или /find, /check aurora, /filters…"
-              className="flex-1 min-w-0 min-h-[42px] text-base sm:text-sm px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
+              className="mp-panel-input flex-1 min-w-0 min-h-[42px] text-base sm:text-sm px-3.5 py-2"
             />
-            <button
+            <MagneticActionButton
               type="submit"
               disabled={isSending || !inputText.trim()}
-              aria-label="Отправить команду"
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 min-h-[42px] text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+              ariaLabel="Отправить команду"
+              className="mp-btn-primary inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 min-h-[42px] text-sm font-semibold rounded-[14px] disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Send className="w-4 h-4" />
               <span className="hidden sm:inline">Отправить</span>
-            </button>
+            </MagneticActionButton>
           </form>
         </section>
 
         {/* Right: Recent Search Logs */}
         <section
           aria-label="Последние запросы поиска"
-          className="lg:col-span-5 bg-white border border-slate-200 rounded-xl flex flex-col"
+          className="lg:col-span-5 mp-panel-card flex flex-col overflow-hidden"
         >
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="px-5 py-4 border-b border-black/[0.07] dark:border-white/[0.09] flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="ios-title text-base font-bold text-[#111113] dark:text-white">
                 Журнал команды /find
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-[#6E6E73] dark:text-white/55 mt-0.5">
                 История проверок и срабатываний платного доступа
               </p>
             </div>
-            <span className="text-xs font-medium text-slate-500 tabular-nums whitespace-nowrap shrink-0">
-              {store.logs.length} записей
+            <span className="text-xs font-mono font-semibold text-[#6E6E73] dark:text-white/60 tabular-nums whitespace-nowrap shrink-0">
+              {store.logs.length} зап.
             </span>
           </div>
 
-          <div className="flex-1 divide-y divide-slate-100 overflow-y-auto max-h-[440px]">
+          <div className="flex-1 divide-y divide-black/[0.06] dark:divide-white/[0.07] overflow-y-auto max-h-[460px] no-scrollbar">
             {store.logs.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
+              <div className="p-8 text-center text-sm text-[#6E6E73] dark:text-white/55">
                 Пока нет запросов. Отправьте /find в симуляторе слева.
               </div>
             ) : (
               store.logs.slice(0, 25).map((log) => (
                 <div
                   key={log.id}
-                  className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70"
+                  className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-sm font-medium text-slate-900">
+                    <div className="flex items-center gap-2 text-sm font-medium text-[#111113] dark:text-white">
                       <span className="font-mono truncate">{log.query}</span>
-                      <span aria-hidden="true" className="text-slate-300">
+                      <span
+                        aria-hidden="true"
+                        className="text-black/25 dark:text-white/25"
+                      >
                         ·
                       </span>
-                      <span className="text-xs font-normal text-slate-500 truncate">
+                      <span className="text-xs font-normal text-[#6E6E73] dark:text-white/55 truncate">
                         @{log.username}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-xs text-slate-500 flex items-center gap-2">
+                    <div className="mt-0.5 text-xs text-[#6E6E73] dark:text-white/55 flex items-center gap-2">
                       <span
                         className={
                           log.accessType === 'denied'
-                            ? 'text-red-600 font-medium'
-                            : 'text-emerald-700 font-medium'
+                            ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                            : 'text-emerald-700 dark:text-emerald-400 font-semibold'
                         }
                       >
                         {accessBadgeText(log.accessType)}
@@ -962,7 +985,7 @@ export function OverviewAndSimulator({
                   </div>
 
                   <div className="text-right shrink-0">
-                    <span className="text-xs font-mono font-medium text-slate-700 tabular-nums">
+                    <span className="text-xs font-mono font-semibold text-[#111113]/80 dark:text-white/80 tabular-nums">
                       {log.accessType === 'denied'
                         ? 'Блок'
                         : log.foundCount > 0

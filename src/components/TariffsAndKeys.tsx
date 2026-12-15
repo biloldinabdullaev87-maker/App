@@ -8,6 +8,11 @@ import {
   toggleAccessKey,
 } from '../api';
 import type { BotStoreData } from '../bot/types';
+import {
+  BorderBeam,
+  MagneticActionButton,
+  SpotlightSurface,
+} from './ui/motionPrimitives';
 
 interface Props {
   store: BotStoreData;
@@ -97,13 +102,13 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
   return (
     <div className="space-y-6">
       {/* Tariffs grid + create form */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5">
+      <section className="mp-panel-card p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="ios-title text-base font-bold text-[#111113] dark:text-white">
               Тарифы платного доступа
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-[#6E6E73] dark:text-white/55 mt-0.5">
               Оплата принимается внутри Telegram через Stars (XTR), криптовалютой
               через @CryptoBot (USDT / TON) или по ключам активации
             </p>
@@ -111,73 +116,88 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-          {store.tariffs.map((tariff) => (
-            <div
-              key={tariff.id}
-              className="border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-4"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    {tariff.name}
-                  </h3>
-                  <span
-                    className={`text-xs font-medium whitespace-nowrap ${
-                      tariff.active ? 'text-emerald-700' : 'text-slate-400'
-                    }`}
-                  >
-                    {tariff.active ? 'Активен' : 'Скрыт'}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500 mt-1">{tariff.audience}</p>
-                <div className="mt-3 flex flex-wrap items-baseline gap-2 font-mono tabular-nums">
-                  <span className="text-xl font-bold text-slate-900">
-                    {tariff.starsPrice} ⭐
-                  </span>
-                  {typeof tariff.usdtPrice === 'number' && tariff.usdtPrice > 0 && (
-                    <span className="text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
-                      {tariff.usdtPrice} USDT
+          {store.tariffs.map((tariff) => {
+            const featured = tariff.durationDays >= 30;
+            return (
+              <SpotlightSurface
+                key={tariff.id}
+                className="relative rounded-[20px] border border-black/[0.08] dark:border-white/[0.11] bg-black/[0.025] dark:bg-white/[0.04] p-4 flex flex-col justify-between gap-4"
+              >
+                {featured && (
+                  <BorderBeam
+                    colorFrom="#536DFF"
+                    colorTo="#7965FF"
+                    duration={12}
+                  />
+                )}
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="ios-title text-sm font-bold text-[#111113] dark:text-white">
+                      {tariff.name}
+                    </h3>
+                    <span
+                      className={`text-xs font-semibold whitespace-nowrap ${
+                        tariff.active
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-[#6E6E73] dark:text-white/40'
+                      }`}
+                    >
+                      {tariff.active ? 'Активен' : 'Скрыт'}
                     </span>
-                  )}
-                  <span className="text-xs text-slate-500">
-                    / {tariff.durationDays} дн.
-                  </span>
+                  </div>
+                  <p className="text-xs text-[#6E6E73] dark:text-white/55 mt-1">
+                    {tariff.audience}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-baseline gap-2 font-mono tabular-nums">
+                    <span className="text-xl font-bold text-[#111113] dark:text-white">
+                      {tariff.starsPrice} ⭐
+                    </span>
+                    {typeof tariff.usdtPrice === 'number' &&
+                      tariff.usdtPrice > 0 && (
+                        <span className="text-xs font-semibold text-[#435BFF] dark:text-[#8E9FFF]">
+                          · {tariff.usdtPrice} USDT
+                        </span>
+                      )}
+                    <span className="text-xs text-[#6E6E73] dark:text-white/55">
+                      / {tariff.durationDays} дн.
+                    </span>
+                  </div>
                 </div>
-              </div>
 
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleToggleTariffActive(tariff.id)}
-                  className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
-                >
-                  {tariff.active ? 'Приостановить' : 'Включить'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void deleteTariff(tariff.id).then((r) =>
-                      onStoreUpdate(r.store),
-                    )
-                  }
-                  aria-label={`Удалить тариф ${tariff.name}`}
-                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-md hover:bg-red-50 transition-colors"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          ))}
+                <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleTariffActive(tariff.id)}
+                    className="text-xs font-semibold text-[#435BFF] dark:text-[#8E9FFF] hover:underline whitespace-nowrap"
+                  >
+                    {tariff.active ? 'Приостановить' : 'Включить'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void deleteTariff(tariff.id).then((r) =>
+                        onStoreUpdate(r.store),
+                      )
+                    }
+                    aria-label={`Удалить тариф ${tariff.name}`}
+                    className="p-1.5 text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[10px] hover:bg-rose-500/10 transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </SpotlightSurface>
+            );
+          })}
         </div>
 
         <form
           onSubmit={handleAddTariff}
-          className="pt-4 border-t border-slate-200 grid grid-cols-2 md:grid-cols-12 gap-3 items-end"
+          className="pt-4 border-t border-black/[0.07] dark:border-white/[0.09] grid grid-cols-2 md:grid-cols-12 gap-3 items-end"
         >
           <div className="col-span-2 md:col-span-3">
             <label
               htmlFor="plan-name"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Новый тариф
             </label>
@@ -187,13 +207,13 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
               value={planName}
               onChange={(e) => setPlanName(e.target.value)}
               placeholder="Напр. Профи · 14 дней"
-              className="w-full min-h-[42px] text-base sm:text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm px-3 py-2"
             />
           </div>
           <div className="col-span-2 md:col-span-2">
             <label
               htmlFor="plan-audience"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Описание
             </label>
@@ -203,13 +223,13 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
               value={planAudience}
               onChange={(e) => setPlanAudience(e.target.value)}
               placeholder="Для частых поисков"
-              className="w-full min-h-[42px] text-base sm:text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm px-3 py-2"
             />
           </div>
           <div className="col-span-1 md:col-span-1">
             <label
               htmlFor="plan-days"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Дней
             </label>
@@ -219,13 +239,13 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
               min="1"
               value={planDays}
               onChange={(e) => setPlanDays(e.target.value)}
-              className="w-full min-h-[42px] text-base sm:text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg tabular-nums"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm px-3 py-2 tabular-nums"
             />
           </div>
           <div className="col-span-1 md:col-span-1">
             <label
               htmlFor="plan-stars"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Stars ⭐
             </label>
@@ -235,13 +255,13 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
               min="1"
               value={planStars}
               onChange={(e) => setPlanStars(e.target.value)}
-              className="w-full min-h-[42px] text-base sm:text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg tabular-nums"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm px-3 py-2 tabular-nums"
             />
           </div>
           <div className="col-span-1 md:col-span-1">
             <label
               htmlFor="plan-usdt"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               USDT
             </label>
@@ -252,13 +272,13 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
               min="0.1"
               value={planUsdt}
               onChange={(e) => setPlanUsdt(e.target.value)}
-              className="w-full min-h-[42px] text-base sm:text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg tabular-nums"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm px-3 py-2 tabular-nums"
             />
           </div>
-          <div className="col-span-1 md:col-span-1">
+          <div className="col-span-1 md:col-span-2">
             <label
               htmlFor="plan-rub"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
             >
               Цена ₽
             </label>
@@ -268,29 +288,29 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
               min="1"
               value={planRub}
               onChange={(e) => setPlanRub(e.target.value)}
-              className="w-full min-h-[42px] text-base sm:text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg tabular-nums"
+              className="mp-panel-input w-full min-h-[42px] text-base sm:text-sm px-3 py-2 tabular-nums"
             />
           </div>
           <div className="col-span-2 md:col-span-2">
-            <button
+            <MagneticActionButton
               type="submit"
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
+              className="mp-btn-primary w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-[14px] whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               Добавить
-            </button>
+            </MagneticActionButton>
           </div>
         </form>
       </section>
 
       {/* Access Keys generator & list */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-5 border-b border-slate-200">
+      <section className="mp-panel-card overflow-hidden">
+        <div className="p-5 border-b border-black/[0.07] dark:border-white/[0.09]">
           <div className="mb-4">
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="ios-title text-base font-bold text-[#111113] dark:text-white">
               Ключи доступа (/activate)
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-[#6E6E73] dark:text-white/55 mt-0.5">
               Создавайте ключи для ручной продажи через карту, СБП или крипту
             </p>
           </div>
@@ -302,7 +322,7 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
             <div className={keyTariffId === 'custom' ? 'md:col-span-3' : 'md:col-span-4'}>
               <label
                 htmlFor="key-tariff"
-                className="block text-xs font-medium text-slate-700 mb-1"
+                className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
               >
                 Тариф для ключа
               </label>
@@ -310,7 +330,7 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                 id="key-tariff"
                 value={keyTariffId}
                 onChange={(e) => setKeyTariffId(e.target.value)}
-                className="w-full text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg"
+                className="mp-panel-input w-full min-h-[42px] text-sm px-3 py-2"
               >
                 {store.tariffs.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -324,7 +344,7 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
               <div className="md:col-span-2">
                 <label
                   htmlFor="key-custom-days"
-                  className="block text-xs font-medium text-slate-700 mb-1"
+                  className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
                 >
                   Срок (дней)
                 </label>
@@ -334,14 +354,14 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                   min="1"
                   value={keyCustomDays}
                   onChange={(e) => setKeyCustomDays(e.target.value)}
-                  className="w-full text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg tabular-nums"
+                  className="mp-panel-input w-full min-h-[42px] text-sm px-3 py-2 tabular-nums"
                 />
               </div>
             )}
             <div className="md:col-span-2">
               <label
                 htmlFor="key-uses"
-                className="block text-xs font-medium text-slate-700 mb-1"
+                className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
               >
                 Активаций
               </label>
@@ -351,13 +371,13 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                 min="1"
                 value={keyMaxUses}
                 onChange={(e) => setKeyMaxUses(e.target.value)}
-                className="w-full text-sm px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg tabular-nums"
+                className="mp-panel-input w-full min-h-[42px] text-sm px-3 py-2 tabular-nums"
               />
             </div>
             <div className={keyTariffId === 'custom' ? 'md:col-span-3' : 'md:col-span-4'}>
               <label
                 htmlFor="key-custom"
-                className="block text-xs font-medium text-slate-700 mb-1"
+                className="block text-xs font-medium text-[#6E6E73] dark:text-white/70 mb-1"
               >
                 Свой код (необязательно)
               </label>
@@ -367,58 +387,60 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                 value={customCode}
                 onChange={(e) => setCustomCode(e.target.value)}
                 placeholder="Автогенерация PACK-..."
-                className="w-full text-sm font-mono px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg uppercase"
+                className="mp-panel-input w-full min-h-[42px] text-sm font-mono px-3 py-2 uppercase"
               />
             </div>
             <div className="md:col-span-2">
-              <button
+              <MagneticActionButton
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap"
+                className="mp-btn-primary w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-[14px] whitespace-nowrap"
               >
                 <KeyRound className="w-4 h-4" />
                 Создать ключ
-              </button>
+              </MagneticActionButton>
             </div>
           </form>
 
           {error && (
-            <p role="alert" className="mt-3 text-xs font-medium text-red-600">
+            <p role="alert" className="mt-3 text-xs font-semibold text-rose-600 dark:text-rose-400">
               {error}
             </p>
           )}
         </div>
 
         {/* Mobile Cards (< md) */}
-        <div className="md:hidden divide-y divide-slate-100">
+        <div className="md:hidden divide-y divide-black/[0.06] dark:divide-white/[0.07]">
           {store.keys.map((k) => (
             <div key={k.id} className="p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="font-mono font-semibold text-sm text-slate-900 truncate">
+                  <span className="font-mono font-semibold text-sm text-[#111113] dark:text-white truncate">
                     {k.code}
                   </span>
                   <button
                     type="button"
                     onClick={() => void copyCode(k.id, k.code)}
                     aria-label={`Скопировать ключ ${k.code}`}
-                    className="min-w-[34px] min-h-[34px] flex items-center justify-center text-slate-400 hover:text-slate-800 rounded shrink-0"
+                    className="min-w-[34px] min-h-[34px] flex items-center justify-center text-[#6E6E73] dark:text-white/50 hover:text-[#111113] dark:hover:text-white rounded shrink-0"
                   >
                     {copiedId === k.id ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
                   </button>
                 </div>
                 <span
-                  className={`text-xs font-medium whitespace-nowrap ${
-                    k.active ? 'text-emerald-700' : 'text-slate-400'
+                  className={`text-xs font-semibold whitespace-nowrap ${
+                    k.active
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-[#6E6E73] dark:text-white/40'
                   }`}
                 >
                   {k.active ? 'Активен' : 'Выкл.'}
                 </span>
               </div>
-              <div className="text-xs text-slate-500">
+              <div className="text-xs text-[#6E6E73] dark:text-white/55">
                 {k.tariffName} · Использован: {k.usedCount} / {k.maxUses}
               </div>
               <div className="flex items-center gap-2 pt-0.5">
@@ -427,7 +449,7 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                   onClick={() =>
                     void toggleAccessKey(k.id).then((r) => onStoreUpdate(r.store))
                   }
-                  className="px-3 min-h-[36px] text-xs font-medium bg-slate-100 text-blue-700 rounded-lg"
+                  className="ios-btn mp-btn-secondary px-3 min-h-[36px] text-xs font-semibold rounded-[12px]"
                 >
                   {k.active ? 'Отключить' : 'Включить'}
                 </button>
@@ -437,7 +459,7 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                     void deleteAccessKey(k.id).then((r) => onStoreUpdate(r.store))
                   }
                   aria-label={`Удалить ключ ${k.code}`}
-                  className="ml-auto min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50"
+                  className="ml-auto min-w-[36px] min-h-[36px] flex items-center justify-center text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[12px] hover:bg-rose-500/10"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -450,50 +472,55 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
         <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="py-2.5 px-5">Код ключа</th>
-                <th className="py-2.5 px-4">Тариф</th>
-                <th className="py-2.5 px-4 text-right">Использован</th>
-                <th className="py-2.5 px-4">Статус</th>
-                <th className="py-2.5 px-5 text-right">Управление</th>
+              <tr className="border-b border-black/[0.07] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.03] text-xs font-semibold text-[#6E6E73] dark:text-white/55">
+                <th className="py-3 px-5">Код ключа</th>
+                <th className="py-3 px-4">Тариф</th>
+                <th className="py-3 px-4 text-right">Использован</th>
+                <th className="py-3 px-4">Статус</th>
+                <th className="py-3 px-5 text-right">Управление</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
+            <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06] text-sm">
               {store.keys.map((k) => (
-                <tr key={k.id} className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-5 font-mono font-medium text-slate-900">
+                <tr
+                  key={k.id}
+                  className="hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors"
+                >
+                  <td className="py-3 px-5 font-mono font-semibold text-[#111113] dark:text-white">
                     <div className="flex items-center gap-2">
                       <span>{k.code}</span>
                       <button
                         type="button"
                         onClick={() => void copyCode(k.id, k.code)}
                         aria-label={`Скопировать ключ ${k.code}`}
-                        className="p-1 text-slate-400 hover:text-slate-800 rounded"
+                        className="p-1 text-[#6E6E73] dark:text-white/45 hover:text-[#111113] dark:hover:text-white rounded"
                       >
                         {copiedId === k.id ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
                       </button>
                     </div>
                   </td>
-                  <td className="py-2.5 px-4 text-slate-600">
+                  <td className="py-3 px-4 text-[#6E6E73] dark:text-white/70">
                     {k.tariffName}
                   </td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
+                  <td className="py-3 px-4 text-right font-mono tabular-nums text-[#111113] dark:text-white/85">
                     {k.usedCount} / {k.maxUses}
                   </td>
-                  <td className="py-2.5 px-4">
+                  <td className="py-3 px-4">
                     <span
-                      className={`text-xs font-medium ${
-                        k.active ? 'text-emerald-700' : 'text-slate-400'
+                      className={`text-xs font-semibold ${
+                        k.active
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-[#6E6E73] dark:text-white/40'
                       }`}
                     >
                       {k.active ? 'Активен' : 'Исчерпан / выкл.'}
                     </span>
                   </td>
-                  <td className="py-2.5 px-5 text-right">
+                  <td className="py-3 px-5 text-right">
                     <div className="inline-flex items-center gap-3">
                       <button
                         type="button"
@@ -502,7 +529,7 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                             onStoreUpdate(r.store),
                           )
                         }
-                        className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
+                        className="text-xs font-semibold text-[#435BFF] dark:text-[#8E9FFF] hover:underline whitespace-nowrap"
                       >
                         {k.active ? 'Отключить' : 'Включить'}
                       </button>
@@ -514,7 +541,7 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                           )
                         }
                         aria-label={`Удалить ключ ${k.code}`}
-                        className="p-1 text-slate-400 hover:text-red-600 rounded"
+                        className="p-1.5 text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[10px] hover:bg-rose-500/10"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

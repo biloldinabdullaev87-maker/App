@@ -9,6 +9,18 @@ export interface PackEntry {
   createdAt: string;
 }
 
+export interface AiUsernameValuation {
+  username: string;
+  ton: number;
+  category: string;
+  readability: string;
+  lengthAnalysis: string;
+  summary: string;
+  verdict?: string;
+  evaluatedAt: string;
+  cached?: boolean;
+}
+
 export interface UsernameCheckRecord {
   username: string;
   estimateTon: number;
@@ -19,6 +31,7 @@ export interface UsernameCheckRecord {
   note: string;
   fragmentPriceTon?: number | null;
   checkedAt: string;
+  aiValuation?: AiUsernameValuation;
 }
 
 export interface SavedUsernameRecord {
@@ -162,6 +175,9 @@ export interface BotUser {
   referralDaysEarned?: number;
   personalFilter?: PersonalFilterConfig;
   renewalReminderSentForExpiry?: string | null;
+  dailyChecksCount?: number;
+  dailyChecksResetAt?: string;
+  lastMenuMessageId?: number | null;
   xp?: number;
   level?: number;
   achievements?: UserAchievement[];
@@ -217,6 +233,7 @@ export interface BotStoreData {
   cryptoInvoices?: CryptoInvoiceRecord[];
   fragmentPriceHistory?: Record<string, FragmentPricePoint[]>;
   fragmentAlerts?: FragmentBidAlert[];
+  aiValuations?: Record<string, AiUsernameValuation>;
 }
 
 export interface BotInlineButton {
@@ -307,6 +324,8 @@ export type BotAction =
       username: string;
       checkingText: string;
       checkingHtml: string;
+      remainingChecks?: number;
+      maxDailyChecks?: number;
     }
   | {
       type: 'watch_check_now';

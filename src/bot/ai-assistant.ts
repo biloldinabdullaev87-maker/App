@@ -158,3 +158,136 @@ export async function generateAiChatReply(
     };
   }
 }
+
+export interface EvaluateUsernameAiInput {
+  username: string;
+  botName?: string;
+  cached?: import('./types.ts').AiUsernameValuation;
+}
+
+export function buildFallbackValuation(username: string): import('./types.ts').AiUsernameValuation {
+  const clean = username.trim().replace(/^@+/, '').toLowerCase();
+  const len = clean.length;
+  const isFive = len === 5;
+  const isSix = len === 6;
+
+  let baseTon = isFive ? 15 : isSix ? 12 : 8;
+  const vowels = (clean.match(/[aeiou]/g) || []).length;
+  const isBalanced = vowels >= 2 && vowels <= Math.ceil(len / 2);
+  const isCvc = /^(?:[bcdfghjklmnpqrstvwxyz][aeiou]){2,}[bcdfghjklmnpqrstvwxyz]?$/i.test(clean);
+
+  if (isCvc) baseTon += 6;
+  if (isBalanced) baseTon += 3;
+
+  const category = clean.includes('pay') || clean.includes('ton') || clean.includes('dex') || clean.includes('bot')
+    ? 'Крипта & Web3'
+    : isFive && isCvc
+      ? 'Премиум бренд / Стартап'
+      : isFive
+        ? 'Короткий бренд'
+        : 'Брендовый проект / Медиа';
+
+  const readability = isCvc
+    ? 'Превосходная (CVCVC, мягкое звучание)'
+    : isBalanced
+      ? 'Хорошая (легко произносится)'
+      : 'Средняя (умеренная длина)';
+
+  const lengthAnalysis = isFive
+    ? '5 букв · дефицитный формат Telegram'
+    : isSix
+      ? '6 букв · компактный формат'
+      : `${len} букв · стандартный формат`;
+
+  const summary = isFive
+    ? `Редкий 5-буквенный никнейм с высокой ликвидностью для каналов и проектов.`
+    : `Звучный юзернейм с хорошим потенциалом брендинга и узнаваемости.`;
+
+  return {
+    username: clean,
+    ton: baseTon,
+    category,
+    readability,
+    lengthAnalysis,
+    summary,
+    evaluatedAt: new Date().toISOString(),
+  };
+}
+
+export async function evaluateUsernameWithAi(
+  input: EvaluateUsernameAiInput,
+): Promise<import('./types.ts').AiUsernameValuation> {
+  const clean = input.username.trim().replace(/^@+/, '').toLowerCase();
+
+  if (input.cached) {
+    return { ...input.cached, cached: true };
+  }
+
+  const fallback = buildFallbackValuation(clean);
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+
+  if (!apiKey) {
+    return fallback;
+  }
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Оцени ценность и привлекательность Telegram-юзернейма @${clean} для Fragment и Telegram.`,
+      config: {
+        systemInstruction: [
+          'Ты профессиональный аналитик и оценщик Telegram-юзернеймов на Fragment/TON.',
+          'Оцени юзернейм строго по критериям: длина, читаемость/фонетика, категория и ориентировочная цена в TON.',
+          'Диапазоны оценки ценности:',
+          '- 5 букв редкие словарные/брендовые ники: 15–120+ TON',
+          '- 6 букв благозвучные ники/слова: 10–45 TON',
+          '- 7-8 букв брендовые ники: 5–20 TON',
+          '- Обычные или трудночитаемые: 5–10 TON',
+          'Верни строго валидный JSON без markdown-разметки:',
+          '{',
+          '  "ton": <число от 5 до 500, ориентир в TON>,',
+          '  "category": "<краткая категория, напр. Web3 & Крипта / Бренд / Стартап / Медиа>",',
+          '  "readability": "<краткая оценка фонетики, напр. Отличная (CVCVC, легко произносится)>",',
+          '  "lengthAnalysis": "<краткий анализ длины, напр. 5 букв · дефицитный формат>",',
+          '  "summary": "<1-2 емких предложения с вердиктом и ценностью>"',
+          '}',
+        ].join('\n'),
+        responseMimeType: 'application/json',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    const raw = (response.text || '').trim();
+    if (!raw) return fallback;
+
+    const parsed = JSON.parse(raw) as Partial<import('./types.ts').AiUsernameValuation>;
+    const ton = typeof parsed.ton === 'number' && parsed.ton >= 3 ? Math.round(parsed.ton) : fallback.ton;
+    const category = parsed.category?.trim() || fallback.category;
+    const readability = parsed.readability?.trim() || fallback.readability;
+    const lengthAnalysis = parsed.lengthAnalysis?.trim() || fallback.lengthAnalysis;
+    const summary = parsed.summary?.trim() || fallback.summary;
+
+    return {
+      username: clean,
+      ton,
+      category,
+      readability,
+      lengthAnalysis,
+      summary,
+      evaluatedAt: new Date().toISOString(),
+      cached: false,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
