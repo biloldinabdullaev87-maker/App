@@ -246,7 +246,7 @@ test('admin /grant, /genkey custom duration, and /revoke manage any subscription
     username: 'alex_client',
     firstName: 'Алексей',
     text: '/app',
-    miniAppUrl: 'https://example.com/miniapp',
+    miniAppUrl: 'https://example.com',
   });
   assert.equal(appRes.actions[0].type, 'send_message');
   if (appRes.actions[0].type === 'send_message') {
@@ -266,7 +266,8 @@ test('admin /grant, /genkey custom duration, and /revoke manage any subscription
   assert.equal(privateAppRes.actions[0].type, 'send_message');
   if (privateAppRes.actions[0].type === 'send_message') {
     const allButtons = privateAppRes.actions[0].buttons?.flat() || [];
-    assert.equal(allButtons.some((b) => Boolean(b.webAppUrl)), true);
+    assert.equal(allButtons.some((b) => Boolean(b.webAppUrl)), false);
+    assert.equal(allButtons.some((b) => b.callbackData === 'cmd:find'), true);
   }
 });
 

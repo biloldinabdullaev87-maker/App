@@ -54,6 +54,11 @@ interface SearchTabProps {
   watchInput: string;
   onChangeWatchInput: (v: string) => void;
   copiedRef: boolean;
+  maskError?: string | null;
+  prefixError?: string | null;
+  checkError?: string | null;
+  watchError?: string | null;
+  pendingActions?: Set<string>;
   onFindPack: () => void;
   onApplyFilterPatch: (patch: Parameters<typeof updateMiniAppFilters>[0]) => void;
   onOpenSpotlight: () => void;
@@ -84,6 +89,11 @@ export function SearchTab({
   watchInput,
   onChangeWatchInput,
   copiedRef,
+  maskError,
+  prefixError,
+  checkError,
+  watchError,
+  pendingActions,
   onFindPack,
   onApplyFilterPatch,
   onOpenSpotlight,
@@ -108,6 +118,8 @@ export function SearchTab({
     activeBtnCls,
     positiveBtnCls,
     dangerBtnCls,
+    accentTextCls,
+    positiveTextCls,
     accentHex,
   } = tokens;
 
@@ -180,7 +192,7 @@ export function SearchTab({
         </div>
         {busy && (
           <div className="mt-4">
-            <LiquidSkeleton isDark={isDark} rows={1} />
+            <LiquidSkeleton isDark={isDark} rows={2} />
           </div>
         )}
       </CinematicCard>
@@ -205,9 +217,9 @@ export function SearchTab({
               <button
                 type="button"
                 onClick={() => onApplyFilterPatch({ reset: true })}
-                className={`ios-btn inline-flex items-center gap-1 px-3 min-h-[36px] text-[11px] font-semibold ${subBtnCls}`}
+                className={`ios-btn inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold ${subBtnCls}`}
               >
-                <RotateCcw className="w-3 h-3" />
+                <RotateCcw className="w-3.5 h-3.5" />
                 {copy.filtersReset}
               </button>
             </div>
@@ -226,7 +238,7 @@ export function SearchTab({
                   onApplyFilterPatch({ lengthMode: next });
                 }}
                 className="w-full grid grid-cols-4"
-                itemClassName="px-1.5 min-h-[38px]"
+                itemClassName="px-1.5 min-h-[44px]"
                 items={[
                   { id: 'any', label: copy.lenOpts.any },
                   { id: '5', label: copy.lenOpts['5'] },
@@ -253,7 +265,7 @@ export function SearchTab({
                           minTon: pf.minTon === val ? null : val,
                         })
                       }
-                      className={`ios-btn min-h-[40px] rounded-[13px] text-xs font-mono font-semibold tabular-nums ${
+                      className={`ios-btn min-h-[44px] rounded-[13px] text-xs font-mono font-semibold tabular-nums ${
                         active ? activeBtnCls : subBtnCls
                       }`}
                     >
@@ -285,7 +297,7 @@ export function SearchTab({
                       key={opt.id}
                       type="button"
                       onClick={() => onApplyFilterPatch({ pattern: opt.id })}
-                      className={`ios-btn min-h-[42px] px-3.5 text-xs font-semibold text-left truncate ${
+                      className={`ios-btn min-h-[44px] px-3.5 text-xs font-semibold text-left truncate ${
                         'span' in opt && opt.span ? 'col-span-2' : ''
                       } ${active ? activeBtnCls : subBtnCls}`}
                     >
@@ -333,6 +345,7 @@ export function SearchTab({
                   e.preventDefault();
                   onApplyFilterPatch({ mask: maskInput });
                 }}
+                noValidate
                 className="space-y-2"
               >
                 <div className="flex items-center gap-2">
@@ -354,11 +367,17 @@ export function SearchTab({
                   />
                   <button
                     type="submit"
-                    className={`ios-btn px-4 min-h-[44px] text-xs font-semibold whitespace-nowrap ${subBtnCls}`}
+                    disabled={Boolean(pendingActions?.has('filter'))}
+                    className={`ios-btn px-4 min-h-[44px] text-xs font-semibold whitespace-nowrap disabled:opacity-50 ${subBtnCls}`}
                   >
                     {copy.maskBtn}
                   </button>
                 </div>
+                {maskError && (
+                  <p role="alert" className="text-[11px] font-semibold text-rose-400 px-1">
+                    {maskError}
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-1.5">
                   {['***io', '***ex', '***lux', '*oo**'].map((preset) => (
                     <button
@@ -368,7 +387,7 @@ export function SearchTab({
                         onChangeMaskInput(preset);
                         onApplyFilterPatch({ mask: preset });
                       }}
-                      className={`ios-pill ios-btn px-3 min-h-[32px] text-[11px] font-mono font-semibold ${
+                      className={`ios-pill ios-btn px-3.5 min-h-[44px] text-xs font-mono font-semibold ${
                         pf.mask === preset ? activeBtnCls : subBtnCls
                       }`}
                     >
@@ -382,7 +401,7 @@ export function SearchTab({
                         onChangeMaskInput('');
                         onApplyFilterPatch({ mask: '' });
                       }}
-                      className={`ios-pill ios-btn px-3 min-h-[32px] text-[11px] font-semibold ${dangerBtnCls}`}
+                      className={`ios-pill ios-btn px-3.5 min-h-[44px] text-xs font-semibold ${dangerBtnCls}`}
                     >
                       {copy.maskClear}
                     </button>
@@ -395,30 +414,39 @@ export function SearchTab({
                   e.preventDefault();
                   onApplyFilterPatch({ prefix: prefixInput });
                 }}
-                className="flex items-center gap-2"
+                noValidate
+                className="space-y-1.5"
               >
-                <label htmlFor="miniapp-prefix" className="sr-only">
-                  {copy.prefixBtn}
-                </label>
-                <PrefixedGlassInput
-                  id="miniapp-prefix"
-                  maxLength={3}
-                  value={prefixInput}
-                  onChange={onChangePrefixInput}
-                  placeholder={copy.prefixPlaceholder}
-                  ariaLabel={copy.prefixBtn}
-                  prefix="@"
-                  inputCls={inputCls}
-                  isDark={isDark}
-                  clearLabel={copy.maskClear}
-                  className="flex-1 min-w-0"
-                />
-                <button
-                  type="submit"
-                  className={`ios-btn px-4 min-h-[44px] text-xs font-semibold whitespace-nowrap ${subBtnCls}`}
-                >
-                  {copy.prefixBtn}
-                </button>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="miniapp-prefix" className="sr-only">
+                    {copy.prefixBtn}
+                  </label>
+                  <PrefixedGlassInput
+                    id="miniapp-prefix"
+                    maxLength={8}
+                    value={prefixInput}
+                    onChange={onChangePrefixInput}
+                    placeholder={copy.prefixPlaceholder}
+                    ariaLabel={copy.prefixBtn}
+                    prefix="@"
+                    inputCls={inputCls}
+                    isDark={isDark}
+                    clearLabel={copy.maskClear}
+                    className="flex-1 min-w-0"
+                  />
+                  <button
+                    type="submit"
+                    disabled={Boolean(pendingActions?.has('filter'))}
+                    className={`ios-btn px-4 min-h-[44px] text-xs font-semibold whitespace-nowrap disabled:opacity-50 ${subBtnCls}`}
+                  >
+                    {copy.prefixBtn}
+                  </button>
+                </div>
+                {prefixError && (
+                  <p role="alert" className="text-[11px] font-semibold text-rose-400 px-1">
+                    {prefixError}
+                  </p>
+                )}
               </form>
             </div>
           </SpotlightSurface>
@@ -434,49 +462,56 @@ export function SearchTab({
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="ios-title text-base font-bold flex items-center gap-2">
-                <Search className="w-4 h-4 text-[#536DFF]" />
+                <Search className={`w-4 h-4 ${accentTextCls}`} />
                 {copy.singleCheckTitle}
               </h2>
             </div>
 
-            <form onSubmit={onCheckOne} className="flex items-center gap-2">
-              <label htmlFor="miniapp-check-word" className="sr-only">
-                {copy.singleCheckPlaceholder}
-              </label>
-              <PrefixedGlassInput
-                id="miniapp-check-word"
-                maxLength={10}
-                value={checkWord}
-                onChange={onChangeCheckWord}
-                placeholder={copy.singleCheckPlaceholder}
-                ariaLabel={copy.singleCheckPlaceholder}
-                prefix="@"
-                inputCls={inputCls}
-                isDark={isDark}
-                clearLabel={copy.maskClear}
-                className="flex-1 min-w-0"
-              />
-              <button
-                type="submit"
-                disabled={busy || !canSearch || !checkWord.trim()}
-                className={`ios-btn inline-flex items-center gap-1.5 px-4 min-h-[44px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
-              >
-                <Search className="w-4 h-4" />
-                {copy.singleCheckBtn}
-              </button>
+            <form onSubmit={onCheckOne} noValidate className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <label htmlFor="miniapp-check-word" className="sr-only">
+                  {copy.singleCheckPlaceholder}
+                </label>
+                <PrefixedGlassInput
+                  id="miniapp-check-word"
+                  maxLength={32}
+                  value={checkWord}
+                  onChange={onChangeCheckWord}
+                  placeholder={copy.singleCheckPlaceholder}
+                  ariaLabel={copy.singleCheckPlaceholder}
+                  prefix="@"
+                  inputCls={inputCls}
+                  isDark={isDark}
+                  clearLabel={copy.maskClear}
+                  className="flex-1 min-w-0"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || !canSearch}
+                  className={`ios-btn inline-flex items-center gap-1.5 px-4 min-h-[44px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
+                >
+                  <Search className="w-4 h-4" />
+                  {copy.singleCheckBtn}
+                </button>
+              </div>
+              {checkError && (
+                <p role="alert" className="text-[11px] font-semibold text-rose-400 px-1">
+                  {checkError}
+                </p>
+              )}
             </form>
 
             {checkedCard && (
               <motion.div
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                className={`p-4 rounded-[20px] space-y-3 ${titaniumCls}`}
+                className={`p-4 rounded-[18px] space-y-3 ${titaniumCls}`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono font-bold text-base sm:text-lg">
                     @{checkedCard.username}
                   </span>
-                  <span className="font-mono text-sm font-bold text-[#6F84FF] tabular-nums">
+                  <span className={`font-mono text-sm font-bold tabular-nums ${accentTextCls}`}>
                     ≈ {checkedCard.ton} TON
                   </span>
                 </div>
@@ -487,15 +522,17 @@ export function SearchTab({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      disabled={Boolean(pendingActions?.has(`save:${checkedCard.username}`))}
                       onClick={() => onSave(checkedCard.username)}
-                      className={`ios-btn flex-1 min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1 ${positiveBtnCls}`}
+                      className={`ios-btn flex-1 min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50 ${positiveBtnCls}`}
                     >
                       {copy.saveBtn}
                     </button>
                     <button
                       type="button"
+                      disabled={Boolean(pendingActions?.has(`lock:${checkedCard.username}`))}
                       onClick={() => onLock(checkedCard.username)}
-                      className={`ios-btn inline-flex items-center gap-1 min-h-[44px] px-3 text-xs font-semibold ${dangerBtnCls}`}
+                      className={`ios-btn inline-flex items-center gap-1 min-h-[44px] px-3 text-xs font-semibold disabled:opacity-50 ${dangerBtnCls}`}
                     >
                       <Ban className="w-3.5 h-3.5" />
                       {copy.lockTgBtn}
@@ -514,9 +551,9 @@ export function SearchTab({
                     checkedCard.status === 'fragment') && (
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || Boolean(pendingActions?.has(`watch:add:${checkedCard.username}`))}
                       onClick={() => onAddWatch(checkedCard.username)}
-                      className={`ios-btn w-full inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 text-xs font-semibold ${primaryBtnCls}`}
+                      className={`ios-btn w-full inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 text-xs font-semibold disabled:opacity-50 ${primaryBtnCls}`}
                     >
                       <Crosshair className="w-3.5 h-3.5" />
                       {copy.watchBtn}: @{checkedCard.username}
@@ -543,43 +580,50 @@ export function SearchTab({
                 type="button"
                 disabled={busy || (state.watchlist || []).length === 0}
                 onClick={onCheckWatchAll}
-                className={`ios-btn inline-flex items-center gap-1.5 px-3 min-h-[36px] text-[11px] font-semibold disabled:opacity-50 ${subBtnCls}`}
+                className={`ios-btn inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold disabled:opacity-50 ${subBtnCls}`}
               >
-                <RefreshCw className="w-3 h-3" />
+                <RefreshCw className="w-3.5 h-3.5" />
                 {copy.sniperCheckBtn}
               </button>
             </div>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!watchInput.trim()) return;
                 onAddWatch(watchInput.trim());
               }}
-              className="flex items-center gap-2"
+              noValidate
+              className="space-y-1.5"
             >
-              <label htmlFor="miniapp-watch-input" className="sr-only">
-                {copy.sniperPlaceholder}
-              </label>
-              <PrefixedGlassInput
-                id="miniapp-watch-input"
-                maxLength={12}
-                value={watchInput}
-                onChange={onChangeWatchInput}
-                placeholder={copy.sniperPlaceholder}
-                ariaLabel={copy.sniperPlaceholder}
-                prefix="@"
-                inputCls={inputCls}
-                isDark={isDark}
-                clearLabel={copy.maskClear}
-                className="flex-1 min-w-0"
-              />
-              <button
-                type="submit"
-                disabled={busy || !watchInput.trim()}
-                className={`ios-btn px-4 min-h-[44px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
-              >
-                {copy.sniperWatchBtn}
-              </button>
+              <div className="flex items-center gap-2">
+                <label htmlFor="miniapp-watch-input" className="sr-only">
+                  {copy.sniperPlaceholder}
+                </label>
+                <PrefixedGlassInput
+                  id="miniapp-watch-input"
+                  maxLength={32}
+                  value={watchInput}
+                  onChange={onChangeWatchInput}
+                  placeholder={copy.sniperPlaceholder}
+                  ariaLabel={copy.sniperPlaceholder}
+                  prefix="@"
+                  inputCls={inputCls}
+                  isDark={isDark}
+                  clearLabel={copy.maskClear}
+                  className="flex-1 min-w-0"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className={`ios-btn px-4 min-h-[44px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
+                >
+                  {copy.sniperWatchBtn}
+                </button>
+              </div>
+              {watchError && (
+                <p role="alert" className="text-[11px] font-semibold text-rose-400 px-1">
+                  {watchError}
+                </p>
+              )}
             </form>
 
             {state.watchlist && state.watchlist.length > 0 && (
@@ -587,7 +631,7 @@ export function SearchTab({
                 {state.watchlist.map((w) => (
                   <div
                     key={w.id}
-                    className="py-2.5 flex items-center justify-between gap-2 text-xs"
+                    className="py-2 flex items-center justify-between gap-2 text-xs"
                   >
                     <div className="min-w-0 flex items-center gap-2 flex-wrap">
                       <span className="font-mono font-bold">@{w.username}</span>
@@ -604,18 +648,19 @@ export function SearchTab({
                                 : copy.statusWait}
                       </span>
                       {typeof w.lastPriceTon === 'number' && (
-                        <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                        <span className={`font-mono font-semibold tabular-nums ${positiveTextCls}`}>
                           · {w.lastPriceTon} TON
                         </span>
                       )}
                     </div>
                     <button
                       type="button"
+                      disabled={Boolean(pendingActions?.has(`watch:del:${w.username}`))}
                       onClick={() => onRemoveWatch(w.username)}
                       aria-label={`Remove @${w.username}`}
-                      className={`ios-btn w-10 h-10 inline-flex items-center justify-center ${mutedCls} hover:text-rose-400`}
+                      className={`ios-btn w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center disabled:opacity-50 ${mutedCls} hover:text-rose-500`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 ))}
@@ -633,10 +678,10 @@ export function SearchTab({
             >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="ios-title text-base font-bold flex items-center gap-2">
-                  <Users className="w-4 h-4 text-emerald-400" />
+                  <Users className={`w-4 h-4 ${positiveTextCls}`} />
                   {copy.referralTitle} (+{state.referral.bonusDays} {copy.daysUnit})
                 </h2>
-                <span className="text-xs font-mono font-semibold text-emerald-400 tabular-nums">
+                <span className={`text-xs font-mono font-semibold tabular-nums ${positiveTextCls}`}>
                   {state.referral.count} {copy.referralInvites} · +
                   {state.referral.daysEarned} {copy.daysUnit}
                 </span>
@@ -665,7 +710,7 @@ export function SearchTab({
                 >
                   {copiedRef ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <Check className={`w-3.5 h-3.5 ${positiveTextCls}`} />
                       {copy.copiedBtn}
                     </>
                   ) : (

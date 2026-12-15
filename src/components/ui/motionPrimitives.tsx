@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import {
   motion,
@@ -18,6 +18,28 @@ export const MP_SPRING = {
   damping: 30,
   mass: 0.85,
 };
+
+/**
+ * Detects weaker/mid-range Android devices or data-saver preferences so CSS
+ * Liquid Glass smoothly drops heavy multi-pass blur & particle overhead
+ * without degrading legibility.
+ */
+export function useGlassPerformanceTier(): { isLite: boolean } {
+  const prefersReduced = useReducedMotion();
+  const hardwareLite = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isAndroid = /Android/i.test(ua);
+    const cores = navigator.hardwareConcurrency || 8;
+    const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    const saveData = (
+      navigator as Navigator & { connection?: { saveData?: boolean } }
+    ).connection?.saveData;
+    return Boolean(saveData || (isAndroid && (cores <= 4 || (mem !== undefined && mem <= 4))));
+  }, []);
+
+  return { isLite: Boolean(prefersReduced || hardwareLite) };
+}
 
 /**
  * Global SVG optical displacement filter for Liquid Glass edge highlights.
@@ -63,59 +85,66 @@ export function LiquidGlassFilterDefs() {
 }
 
 /**
- * Apple Commercial studio ambient lighting field with scroll-linked parallax
- * and subtle 60fps @tsparticles stardust motes behind Liquid Glass layers.
+ * Apple Studio ambient lighting field with GPU-only scroll parallax
+ * and crisp HiDPI stardust motes behind Liquid Glass layers.
+ * Avoids heavy oversized blur passes by using natural smooth multi-stop radial gradients.
  */
-export function LiquidAmbientCanvas({ isDark }: { isDark: boolean }) {
+export function LiquidAmbientCanvas({
+  isDark,
+  lite = false,
+}: {
+  isDark: boolean;
+  lite?: boolean;
+}) {
   const prefersReduced = useReducedMotion();
   const { scrollY } = useScroll();
-  const topDrift = useTransform(scrollY, [0, 900], [0, -56]);
-  const midDrift = useTransform(scrollY, [0, 900], [0, 42]);
+  const topDrift = useTransform(scrollY, [0, 900], [0, -48]);
+  const midDrift = useTransform(scrollY, [0, 900], [0, 36]);
 
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 overflow-hidden"
     >
-      {/* Deep Apple Studio Aurora Field */}
+      {/* Top Studio Aurora Field */}
       <motion.div
-        style={prefersReduced ? undefined : { y: topDrift }}
-        className="absolute -top-36 left-1/2 -translate-x-1/2 w-[920px] max-w-[140vw] h-[420px]"
+        style={prefersReduced || lite ? undefined : { y: topDrift }}
+        className="absolute -top-40 left-1/2 -translate-x-1/2 w-[920px] max-w-[140vw] h-[440px]"
       >
         <div
-          className={`w-full h-full rounded-full blur-[96px] lg-aurora-drift ${
+          className={`w-full h-full rounded-full ${lite ? '' : 'lg-aurora-drift'} ${
             isDark
-              ? 'opacity-72 bg-[radial-gradient(ellipse_at_42%_45%,_rgba(67,91,255,0.46),_rgba(121,101,255,0.28)_44%,_rgba(32,164,243,0.12)_72%,_transparent_84%)]'
-              : 'opacity-75 bg-[radial-gradient(ellipse_at_42%_45%,_rgba(83,109,255,0.28),_rgba(121,101,255,0.18)_46%,_rgba(56,189,248,0.16)_72%,_transparent_86%)]'
+              ? 'opacity-80 bg-[radial-gradient(ellipse_at_44%_45%,_rgba(67,91,255,0.28)_0%,_rgba(121,101,255,0.16)_38%,_rgba(32,164,243,0.06)_62%,_transparent_76%)]'
+              : 'opacity-85 bg-[radial-gradient(ellipse_at_44%_45%,_rgba(83,109,255,0.18)_0%,_rgba(121,101,255,0.11)_40%,_rgba(56,189,248,0.08)_64%,_transparent_78%)]'
           }`}
         />
       </motion.div>
 
       {/* Side Optical Refraction Wash */}
       <motion.div
-        style={prefersReduced ? undefined : { y: midDrift }}
-        className="absolute top-[30%] -right-28 w-[440px] h-[440px]"
+        style={prefersReduced || lite ? undefined : { y: midDrift }}
+        className="absolute top-[28%] -right-32 w-[460px] h-[460px]"
       >
         <div
-          className={`w-full h-full rounded-full blur-[110px] ${
+          className={`w-full h-full rounded-full ${
             isDark
-              ? 'opacity-42 bg-[radial-gradient(circle_at_center,_rgba(91,46,255,0.34),_rgba(48,209,88,0.12)_55%,_transparent_75%)]'
-              : 'opacity-50 bg-[radial-gradient(circle_at_center,_rgba(121,101,255,0.18),_rgba(16,185,129,0.10)_55%,_transparent_75%)]'
+              ? 'opacity-60 bg-[radial-gradient(circle_at_center,_rgba(91,46,255,0.18)_0%,_rgba(48,209,88,0.06)_45%,_transparent_72%)]'
+              : 'opacity-65 bg-[radial-gradient(circle_at_center,_rgba(121,101,255,0.12)_0%,_rgba(16,185,129,0.05)_45%,_transparent_72%)]'
           }`}
         />
       </motion.div>
 
       {/* Bottom Dock Refraction Base */}
       <div
-        className={`absolute -bottom-32 left-1/2 -translate-x-1/2 w-[720px] max-w-[125vw] h-[280px] rounded-full blur-[115px] ${
+        className={`absolute -bottom-32 left-1/2 -translate-x-1/2 w-[720px] max-w-[125vw] h-[300px] rounded-full ${
           isDark
-            ? 'opacity-45 bg-[radial-gradient(ellipse_at_center,_rgba(67,91,255,0.38),_rgba(121,101,255,0.20)_52%,_transparent_78%)]'
-            : 'opacity-40 bg-[radial-gradient(ellipse_at_center,_rgba(67,91,255,0.20),_rgba(121,101,255,0.12)_52%,_transparent_78%)]'
+            ? 'opacity-60 bg-[radial-gradient(ellipse_at_center,_rgba(67,91,255,0.20)_0%,_rgba(121,101,255,0.10)_44%,_transparent_74%)]'
+            : 'opacity-55 bg-[radial-gradient(ellipse_at_center,_rgba(67,91,255,0.12)_0%,_rgba(121,101,255,0.07)_44%,_transparent_74%)]'
         }`}
       />
 
-      {/* Subtle atmospheric stardust particles (tsParticles slim, 20 motes) */}
-      <AtmosphericStardust isDark={isDark} />
+      {/* HiDPI subtle stardust motes */}
+      <AtmosphericStardust isDark={isDark} lite={lite} />
     </div>
   );
 }
@@ -130,7 +159,7 @@ export function SpotlightSurface({
   className = '',
   spotlightColor,
   borderGlow = true,
-  radius = 380,
+  radius = 360,
   backdropSlot,
   onClick,
 }: {
@@ -173,7 +202,7 @@ export function SpotlightSurface({
       {/* Subtle optical upper edge refraction arc */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/45 to-transparent opacity-65"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/55 to-transparent opacity-70"
       />
       {backdropSlot}
       {!prefersReduced && (
@@ -238,8 +267,8 @@ export function BorderBeam({
 }
 
 /**
- * Adapted from motion-primitives `text-reveal.tsx` & `morphing-text.tsx`:
- * Soft Apple blur-to-sharp entrance for hero titles and numeric statements.
+ * Soft Apple entrance reveal for hero titles and numeric statements.
+ * Uses GPU-composited transform & opacity cleanly without expensive filter repaints.
  */
 export function BlurReveal({
   children,
@@ -258,9 +287,9 @@ export function BlurReveal({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10, filter: 'blur(8px)' }}
-      animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-      transition={{ duration: 0.45, delay, ease: MP_EASE }}
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.42, delay, ease: MP_EASE }}
       className={className}
     >
       {children}
@@ -334,8 +363,8 @@ export function MagneticActionButton({
 }
 
 /**
- * Adapted from motion-primitives `animated-tabs.tsx` & `pill-tabs`:
- * Spring-animated Liquid Glass segmented tab switcher with shared `layoutId`.
+ * Spring-animated Liquid Glass segmented tab switcher with shared `layoutId`
+ * and 44px-compliant mobile touch target triggers.
  */
 export function AnimatedSegmentedControl<T extends string>({
   items,
@@ -356,24 +385,24 @@ export function AnimatedSegmentedControl<T extends string>({
 }) {
   const containerTheme =
     isDark === undefined
-      ? 'bg-white/45 dark:bg-white/[0.06] border-white/60 dark:border-white/[0.14]'
+      ? 'bg-white/55 dark:bg-white/[0.06] border-black/[0.08] dark:border-white/[0.14]'
       : isDark
         ? 'bg-white/[0.06] border-white/[0.14]'
-        : 'bg-white/50 border-black/[0.08]';
+        : 'bg-white/55 border-black/[0.08]';
 
   const inactiveText =
     isDark === undefined
-      ? 'text-[#5C5E68] dark:text-white/62 hover:text-[#111113] dark:hover:text-white/95'
+      ? 'text-[#5C5E68] dark:text-white/64 hover:text-[#111113] dark:hover:text-white/95'
       : isDark
-        ? 'text-white/62 hover:text-white/95'
-        : 'text-black/62 hover:text-black/95';
+        ? 'text-white/64 hover:text-white/95'
+        : 'text-black/65 hover:text-black/95';
 
   const activePillTheme =
     isDark === undefined
-      ? 'bg-[#111113]/[0.84] dark:bg-white/[0.20] border border-black/[0.14] dark:border-white/[0.28] shadow-[0_6px_18px_rgba(17,17,19,0.18)] dark:shadow-[0_6px_20px_rgba(0,0,0,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+      ? 'bg-[#111113]/[0.86] dark:bg-white/[0.20] border border-black/[0.14] dark:border-white/[0.28] shadow-[0_6px_18px_rgba(17,17,19,0.18)] dark:shadow-[0_6px_20px_rgba(0,0,0,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
       : isDark
         ? 'bg-white/[0.20] border border-white/[0.28] shadow-[0_6px_20px_rgba(0,0,0,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
-        : 'bg-[#111113]/[0.84] border border-black/[0.14] shadow-[0_6px_18px_rgba(17,17,19,0.18)]';
+        : 'bg-[#111113]/[0.86] border border-black/[0.14] shadow-[0_6px_18px_rgba(17,17,19,0.18)]';
 
   const rootWidthCls = className.includes('w-full') ? 'w-full' : 'inline-flex max-w-full';
 
@@ -384,7 +413,7 @@ export function AnimatedSegmentedControl<T extends string>({
       className={rootWidthCls}
     >
       <Tabs.List
-        className={`inline-flex items-center gap-1 p-1 rounded-[18px] border backdrop-blur-2xl ${containerTheme} ${className}`}
+        className={`inline-flex items-center gap-1 p-1 rounded-[18px] border ${containerTheme} ${className}`}
       >
         {items.map((item) => {
           const active = item.id === value;
@@ -395,7 +424,7 @@ export function AnimatedSegmentedControl<T extends string>({
               onClick={() => {
                 if (item.id !== value) onChange(item.id);
               }}
-              className={`relative z-10 inline-flex items-center justify-center gap-1.5 px-3 min-h-[38px] text-xs font-semibold rounded-[13px] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#536DFF]/70 ${
+              className={`relative z-10 inline-flex items-center justify-center gap-1.5 px-3 min-h-[42px] text-xs font-semibold rounded-[13px] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#536DFF]/70 ${
                 active ? 'text-white' : inactiveText
               } ${itemClassName}`}
             >
@@ -428,7 +457,7 @@ export function AnimatedSegmentedControl<T extends string>({
 }
 
 /**
- * iOS Control Center / visionOS Glass Toggle Tile
+ * iOS Control Center / visionOS Glass Toggle Tile (single-layer frosted surface)
  */
 export function ControlCenterTile({
   active,
@@ -453,40 +482,40 @@ export function ControlCenterTile({
       aria-pressed={active}
       whileTap={prefersReduced ? undefined : { scale: 0.96 }}
       onClick={onClick}
-      className={`ios-btn p-3.5 rounded-[20px] border text-left flex items-center gap-3 transition-all backdrop-blur-2xl ${
+      className={`ios-btn p-3 min-h-[60px] rounded-[20px] border text-left flex items-center gap-2.5 transition-all ${
         active
           ? isDark
-            ? 'bg-white/[0.19] border-white/[0.32] text-white shadow-[0_10px_26px_rgba(83,109,255,0.22),inset_0_1px_0_rgba(255,255,255,0.34)]'
-            : 'bg-[#111113]/[0.84] border-black/[0.18] text-white shadow-[0_10px_24px_rgba(17,17,19,0.18)]'
+            ? 'bg-white/[0.19] border-white/[0.32] text-white shadow-[0_8px_22px_rgba(83,109,255,0.20),inset_0_1px_0_rgba(255,255,255,0.34)]'
+            : 'bg-[#111113]/[0.86] border-black/[0.18] text-white shadow-[0_8px_20px_rgba(17,17,19,0.16)]'
           : isDark
-            ? 'bg-white/[0.06] border-white/[0.11] text-white/80 hover:bg-white/[0.10]'
-            : 'bg-white/55 border-black/[0.07] text-[#111113] hover:bg-white/80'
+            ? 'bg-white/[0.06] border-white/[0.12] text-white/85 hover:bg-white/[0.10]'
+            : 'bg-white/65 border-black/[0.08] text-[#111113] hover:bg-white/88'
       }`}
     >
       <div
-        className={`w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0 transition-colors ${
+        className={`w-9 h-9 rounded-[12px] flex items-center justify-center shrink-0 transition-colors ${
           active
             ? isDark
               ? 'bg-[#536DFF] text-white shadow-sm'
               : 'bg-white/18 text-white'
             : isDark
-              ? 'bg-white/[0.08] text-white/60'
-              : 'bg-black/[0.05] text-black/55'
+              ? 'bg-white/[0.08] text-white/65'
+              : 'bg-black/[0.05] text-black/60'
         }`}
       >
         {icon}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-xs font-bold leading-tight truncate">{label}</div>
+        <div className="text-xs font-bold leading-snug line-clamp-2">{label}</div>
         <div
           className={`text-[11px] font-medium mt-0.5 truncate ${
             active
               ? isDark
-                ? 'text-white/80'
-                : 'text-white/75'
+                ? 'text-white/85'
+                : 'text-white/80'
               : isDark
-                ? 'text-white/50'
-                : 'text-black/50'
+                ? 'text-white/55'
+                : 'text-black/55'
           }`}
         >
           {stateLabel}
@@ -497,13 +526,12 @@ export function ControlCenterTile({
 }
 
 /**
- * Adapted from Magic UI `blur-fade` & Motion `staggerChildren`:
  * Staggered GPU-composited list/grid entrance container and item.
  */
 export function StaggerGroup({
   children,
   className = '',
-  stagger = 0.045,
+  stagger = 0.04,
 }: {
   children: ReactNode;
   className?: string;
@@ -559,7 +587,6 @@ export function StaggerItem({
 }
 
 /**
- * Adapted from Origin UI & shadcn/ui:
  * Accessible frosted input with optional prefix glyph (e.g. '@') and inline clear button.
  */
 export function PrefixedGlassInput({
@@ -597,7 +624,7 @@ export function PrefixedGlassInput({
         <span
           aria-hidden="true"
           className={`pl-3 pr-1 text-xs font-mono font-bold select-none shrink-0 ${
-            isDark ? 'text-white/45' : 'text-black/45'
+            isDark ? 'text-white/50' : 'text-black/50'
           }`}
         >
           {prefix}
@@ -611,19 +638,19 @@ export function PrefixedGlassInput({
         aria-label={ariaLabel || placeholder}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className={`w-full min-w-0 bg-transparent min-h-[44px] text-xs sm:text-sm font-mono focus:outline-none ${
+        className={`w-full min-w-0 bg-transparent min-h-[44px] text-sm font-mono focus:outline-none ${
           prefix ? 'pl-0.5' : 'pl-3.5'
-        } ${value ? 'pr-9' : 'pr-3.5'} ${inputClassName}`}
+        } ${value ? 'pr-11' : 'pr-3.5'} ${inputClassName}`}
       />
       {value && (
         <button
           type="button"
           onClick={() => onChange('')}
           aria-label={clearLabel}
-          className={`absolute right-1.5 w-8 h-8 rounded-full inline-flex items-center justify-center text-sm leading-none transition-colors ${
+          className={`absolute right-1 w-10 h-10 rounded-full inline-flex items-center justify-center text-base leading-none transition-colors ${
             isDark
-              ? 'text-white/50 hover:text-white hover:bg-white/[0.12]'
-              : 'text-black/45 hover:text-black hover:bg-black/[0.08]'
+              ? 'text-white/55 hover:text-white hover:bg-white/[0.12]'
+              : 'text-black/50 hover:text-black hover:bg-black/[0.08]'
           }`}
         >
           ×

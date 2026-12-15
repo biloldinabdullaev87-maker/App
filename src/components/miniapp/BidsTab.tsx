@@ -28,8 +28,15 @@ export function BidsTab({
   onCheckWatchAll,
   onInspect,
 }: BidsTabProps) {
-  const { isDark, cardCls, titaniumCls, mutedCls, primaryBtnCls, subBtnCls } =
-    tokens;
+  const {
+    isDark,
+    cardCls,
+    titaniumCls,
+    mutedCls,
+    primaryBtnCls,
+    subBtnCls,
+    positiveTextCls,
+  } = tokens;
   const trackerItems = state.fragmentTracker || [];
   const bidAlerts = state.fragmentAlerts || [];
 
@@ -38,20 +45,20 @@ export function BidsTab({
       <CinematicCard isDark={isDark} glow className="p-5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <h2 className="ios-title text-base sm:text-lg font-bold flex items-center gap-2">
-            <TrendingDown className="w-4 h-4 text-emerald-400" />
+            <TrendingDown className={`w-4 h-4 ${positiveTextCls}`} />
             {copy.bidsHeroTitle}
           </h2>
           <button
             type="button"
             disabled={busy || (state.watchlist || []).length === 0}
             onClick={onCheckWatchAll}
-            className={`ios-pill ios-btn inline-flex items-center gap-1.5 px-4 min-h-[40px] text-xs font-semibold disabled:opacity-50 ${primaryBtnCls}`}
+            className={`ios-pill ios-btn inline-flex items-center gap-1.5 px-4 min-h-[44px] text-xs font-semibold disabled:opacity-50 ${primaryBtnCls}`}
           >
             <RefreshCw className="w-3.5 h-3.5" />
             {copy.sniperCheckBtn}
           </button>
         </div>
-        <p className={`text-xs sm:text-sm max-w-2xl ${mutedCls}`}>
+        <p className={`text-xs sm:text-sm max-w-2xl leading-relaxed ${mutedCls}`}>
           {copy.bidsHeroSub}
         </p>
       </CinematicCard>
@@ -73,7 +80,7 @@ export function BidsTab({
                 className={`p-3.5 rounded-[18px] border flex items-center justify-between gap-3 ${
                   isDark
                     ? 'bg-emerald-500/14 border-emerald-400/28'
-                    : 'bg-emerald-50/85 border-emerald-300/60'
+                    : 'bg-emerald-50/90 border-emerald-300/70'
                 }`}
               >
                 <div className="min-w-0">
@@ -81,7 +88,7 @@ export function BidsTab({
                     <span className="font-mono font-bold text-sm">
                       @{alert.username}
                     </span>
-                    <span className="font-mono text-xs font-bold text-emerald-400 tabular-nums">
+                    <span className={`font-mono text-xs font-bold tabular-nums ${positiveTextCls}`}>
                       -{alert.dropPercent}%
                     </span>
                   </div>
@@ -96,10 +103,10 @@ export function BidsTab({
                   href={`https://fragment.com/username/${alert.username}`}
                   target="_blank"
                   rel="noreferrer"
-                  className={`ios-btn shrink-0 inline-flex items-center gap-1 px-3.5 min-h-[40px] text-xs font-semibold ${subBtnCls}`}
+                  className={`ios-btn shrink-0 inline-flex items-center gap-1 px-3.5 min-h-[44px] text-xs font-semibold ${subBtnCls}`}
                 >
                   {copy.openFragment}
-                  <ExternalLink className="w-3 h-3" />
+                  <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               </div>
             ))}
@@ -118,7 +125,7 @@ export function BidsTab({
         ) : (
           <StaggerGroup
             className="grid grid-cols-1 lg:grid-cols-2 gap-3.5"
-            stagger={0.045}
+            stagger={0.04}
           >
             {trackerItems.map((item) => (
               <StaggerItem key={item.username}>
@@ -143,7 +150,7 @@ export function BidsTab({
                             @{item.username}
                           </span>
                           {item.dropPercent > 0 && (
-                            <span className="font-mono text-xs font-bold text-emerald-400 tabular-nums">
+                            <span className={`font-mono text-xs font-bold tabular-nums ${positiveTextCls}`}>
                               -{item.dropPercent}%
                             </span>
                           )}

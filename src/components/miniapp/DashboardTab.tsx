@@ -29,6 +29,7 @@ import {
   useKeynoteHeroTimeline,
 } from './iosMotion';
 import { SapphireVaultEmblem } from './SapphireVaultEmblem';
+import { TesseractVaultEmblem } from './TesseractVaultEmblem';
 import type { getMiniAppCopy } from './miniAppCopy';
 import {
   rarityAccent,
@@ -88,6 +89,8 @@ export function DashboardTab({
     primaryBtnCls,
     subBtnCls,
     positiveBtnCls,
+    accentTextCls,
+    positiveTextCls,
     accentHex,
   } = tokens;
 
@@ -131,7 +134,7 @@ export function DashboardTab({
   ].filter(Boolean);
 
   return (
-    <StaggerGroup className="space-y-4" stagger={0.05}>
+    <StaggerGroup className="space-y-4" stagger={0.04}>
       {/* Asymmetric Apple Keynote Stage Hero */}
       <StaggerItem>
         <CinematicCard isDark={isDark} glow beam className="p-5 sm:p-7">
@@ -145,7 +148,7 @@ export function DashboardTab({
                   data-keynote-step
                   className="flex flex-wrap items-center gap-2 text-xs font-medium"
                 >
-                  <span className="font-semibold text-[#6F84FF]">
+                  <span className={`font-semibold ${accentTextCls}`}>
                     {copy.heroEyebrow}
                   </span>
                   <span className={mutedCls} aria-hidden="true">
@@ -167,7 +170,7 @@ export function DashboardTab({
                       }
                     />
                   </span>
-                  <span className="font-mono text-base sm:text-lg font-bold text-[#6F84FF]">
+                  <span className={`font-mono text-base sm:text-lg font-bold ${accentTextCls}`}>
                     TON
                   </span>
                 </div>
@@ -192,10 +195,10 @@ export function DashboardTab({
                     sheen
                     disabled={busy}
                     onClick={onHuntPack}
-                    className={`flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 min-h-[48px] px-4 text-xs sm:text-sm font-semibold whitespace-nowrap disabled:opacity-50 ${primaryBtnCls}`}
+                    className={`flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 min-h-[48px] px-4 text-xs sm:text-sm font-semibold whitespace-nowrap disabled:opacity-50 ${primaryBtnCls}`}
                   >
                     <Sparkles className="w-4 h-4 text-[#F5D98C] shrink-0" />
-                    <span className="truncate">
+                    <span>
                       {busy
                         ? copy.quickSearchBusy
                         : !hasAccess && trialSearchesLeft > 0
@@ -207,10 +210,10 @@ export function DashboardTab({
                   <MagneticActionButton
                     sheen
                     onClick={onOpenPaySheet}
-                    className={`flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 min-h-[48px] px-4 text-xs sm:text-sm font-semibold whitespace-nowrap ${primaryBtnCls}`}
+                    className={`flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 min-h-[48px] px-4 text-xs sm:text-sm font-semibold whitespace-nowrap ${primaryBtnCls}`}
                   >
                     <Sparkles className="w-4 h-4 text-[#F5D98C] shrink-0" />
-                    <span className="truncate">{copy.openPaySheetBtn}</span>
+                    <span>{copy.openPaySheetBtn}</span>
                   </MagneticActionButton>
                 )}
 
@@ -219,7 +222,7 @@ export function DashboardTab({
                     triggerTelegramHaptic('light');
                     onOpenSpotlight();
                   }}
-                  className={`shrink-0 inline-flex items-center justify-center gap-1.5 min-h-[48px] px-4 text-xs sm:text-sm font-semibold whitespace-nowrap ${subBtnCls}`}
+                  className={`flex-auto sm:flex-initial shrink-0 inline-flex items-center justify-center gap-1.5 min-h-[48px] px-4 text-xs sm:text-sm font-semibold whitespace-nowrap ${subBtnCls}`}
                 >
                   <Search className="w-4 h-4" />
                   Spotlight
@@ -227,15 +230,20 @@ export function DashboardTab({
               </div>
             </div>
 
-            {/* Brushed Titanium Console Deck: 3D Sapphire Emblem + Access Ring + Real Totals */}
+            {/* Brushed Titanium Console Deck: 3D Sapphire Emblem + Access Ring + 3D Tesseract + Real Totals */}
             <div
               data-keynote-step
-              className={`lg:col-span-6 rounded-[24px] p-3.5 sm:p-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3.5 ${titaniumCls}`}
+              className={`lg:col-span-6 rounded-[20px] p-3.5 sm:p-4 flex flex-col gap-3.5 ${titaniumCls}`}
             >
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="grid grid-cols-3 gap-2.5 sm:gap-3 w-full">
                 <SapphireVaultEmblem
                   isDark={isDark}
                   accentHex={accentHex}
+                  ariaLabel={
+                    lang === 'en'
+                      ? 'Interactive 3D Sapphire Vault Emblem'
+                      : 'Интерактивный 3D-кристалл'
+                  }
                   onSpin={() => triggerTelegramHaptic('light')}
                 />
                 <LiquidAccessRing
@@ -257,9 +265,19 @@ export function DashboardTab({
                     }
                   }}
                 />
+                <TesseractVaultEmblem
+                  isDark={isDark}
+                  accentHex={accentHex}
+                  ariaLabel={
+                    lang === 'en'
+                      ? 'Interactive 3D Tesseract Emblem'
+                      : 'Интерактивный 3D-тессеракт'
+                  }
+                  onSpin={() => triggerTelegramHaptic('light')}
+                />
               </div>
 
-              <div className="flex-1 min-w-[130px] grid grid-cols-1 gap-2.5">
+              <div className="w-full grid grid-cols-1 gap-2.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className={`text-[11px] truncate ${mutedCls}`}>
                     {copy.dashboardHeroGemsLabel}
@@ -327,7 +345,7 @@ export function DashboardTab({
                   onSwitchTab('free');
                 }
               }}
-              className="w-full p-4 flex items-center justify-between gap-3 text-left min-h-[76px]"
+              className="w-full p-4 flex items-center justify-between gap-3 text-left min-h-[82px]"
             >
               <div className="min-w-0">
                 <div className={`text-[11px] font-medium ${mutedCls}`}>
@@ -336,7 +354,7 @@ export function DashboardTab({
                 <div className="font-mono text-sm sm:text-base font-bold truncate mt-0.5">
                   {metrics.topFreeGem ? `@${metrics.topFreeGem.username}` : '—'}
                 </div>
-                <div className="font-mono text-xs font-semibold text-[#6F84FF] tabular-nums mt-0.5">
+                <div className={`font-mono text-xs font-semibold tabular-nums mt-0.5 ${accentTextCls}`}>
                   {metrics.topFreeGem
                     ? `≈ ${metrics.topFreeGem.estimateTon} TON`
                     : copy.dashboardViewAll}
@@ -347,7 +365,7 @@ export function DashboardTab({
                   isDark ? 'bg-white/[0.08]' : 'bg-black/[0.05]'
                 }`}
               >
-                <Gem className="w-4 h-4 text-[#9D8BFF]" />
+                <Gem className="w-4 h-4 text-[#8B75FF]" />
               </div>
             </button>
           </SpotlightSurface>
@@ -365,7 +383,7 @@ export function DashboardTab({
                 triggerTelegramHaptic('light');
                 onSwitchTab('search');
               }}
-              className="w-full p-4 flex items-center justify-between gap-3 text-left min-h-[76px]"
+              className="w-full p-4 flex items-center justify-between gap-3 text-left min-h-[82px]"
             >
               <div className="min-w-0">
                 <div className={`text-[11px] font-medium ${mutedCls}`}>
@@ -385,7 +403,7 @@ export function DashboardTab({
                   isDark ? 'bg-white/[0.08]' : 'bg-black/[0.05]'
                 }`}
               >
-                <Crosshair className="w-4 h-4 text-[#536DFF]" />
+                <Crosshair className={`w-4 h-4 ${accentTextCls}`} />
               </div>
             </button>
           </SpotlightSurface>
@@ -403,7 +421,7 @@ export function DashboardTab({
                 triggerTelegramHaptic('light');
                 onSwitchTab('bids');
               }}
-              className="w-full p-4 flex items-center justify-between gap-3 text-left min-h-[76px]"
+              className="w-full p-4 flex items-center justify-between gap-3 text-left min-h-[82px]"
             >
               <div className="min-w-0">
                 <div className={`text-[11px] font-medium ${mutedCls}`}>
@@ -421,7 +439,7 @@ export function DashboardTab({
                   isDark ? 'bg-white/[0.08]' : 'bg-black/[0.05]'
                 }`}
               >
-                <TrendingDown className="w-4 h-4 text-emerald-400" />
+                <TrendingDown className={`w-4 h-4 ${positiveTextCls}`} />
               </div>
             </button>
           </SpotlightSurface>
@@ -442,7 +460,7 @@ export function DashboardTab({
                 triggerTelegramHaptic('light');
                 onSwitchTab('free');
               }}
-              className="text-xs font-semibold text-[#536DFF] min-h-[36px] px-2 inline-flex items-center gap-1"
+              className={`ios-btn text-xs font-semibold min-h-[44px] px-2.5 inline-flex items-center gap-1 ${accentTextCls}`}
             >
               {copy.dashboardViewAll} ({state.freeGems.length})
               <ChevronRight className="w-3.5 h-3.5" />
@@ -489,12 +507,10 @@ export function DashboardTab({
                           tracker: matched || null,
                         })
                       }
-                      className="text-left space-y-1.5 w-full"
+                      className="text-left space-y-1.5 w-full min-h-[44px]"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-[10px] font-mono font-bold uppercase tracking-wider ${rarity.colorCls}`}
-                        >
+                        <span className={`text-[11px] font-semibold ${rarity.colorCls}`}>
                           {rarity.label}
                         </span>
                         <span className="font-mono text-xs font-bold tabular-nums">
@@ -514,7 +530,7 @@ export function DashboardTab({
                       <button
                         type="button"
                         onClick={() => onSaveGem(gem.username)}
-                        className={`ios-btn flex-1 min-h-[40px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${positiveBtnCls}`}
+                        className={`ios-btn flex-1 min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${positiveBtnCls}`}
                       >
                         <Bookmark className="w-3.5 h-3.5" />
                         {copy.saveBtn}
@@ -523,12 +539,12 @@ export function DashboardTab({
                         type="button"
                         aria-label={`${copy.copyBtn} @${gem.username}`}
                         onClick={() => onCopyGem(gem.username)}
-                        className={`ios-btn w-10 h-10 inline-flex items-center justify-center shrink-0 ${subBtnCls}`}
+                        className={`ios-btn w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center shrink-0 ${subBtnCls}`}
                       >
                         {copiedGem === gem.username ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <Check className={`w-4 h-4 ${positiveTextCls}`} />
                         ) : (
-                          <Copy className="w-3.5 h-3.5" />
+                          <Copy className="w-4 h-4" />
                         )}
                       </button>
                     </div>
@@ -587,7 +603,7 @@ export function DashboardTab({
                   triggerTelegramHaptic('light');
                   onSwitchTab('search');
                 }}
-                className={`ios-btn w-full min-h-[42px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${subBtnCls}`}
+                className={`ios-btn w-full min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${subBtnCls}`}
               >
                 {copy.dashboardStrategyAction}
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -606,7 +622,7 @@ export function DashboardTab({
                 {copy.dashboardActivityTitle}
               </h2>
               {state.referral && (
-                <span className="text-[11px] font-mono font-semibold text-emerald-400 tabular-nums">
+                <span className={`text-[11px] font-mono font-semibold tabular-nums ${positiveTextCls}`}>
                   {state.referral.count} {copy.referralInvites} · +
                   {state.referral.daysEarned} {copy.daysUnit}
                 </span>
@@ -639,7 +655,7 @@ export function DashboardTab({
                     <span
                       className={`font-mono font-semibold tabular-nums shrink-0 ${
                         act.status === 'positive'
-                          ? 'text-emerald-400'
+                          ? positiveTextCls
                           : mutedCls
                       }`}
                     >
@@ -655,7 +671,7 @@ export function DashboardTab({
                 className={`pt-3 border-t flex items-center justify-between gap-2 ${subtleBorder}`}
               >
                 <div className="flex items-center gap-2 min-w-0 text-xs">
-                  <Users className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <Users className={`w-4 h-4 shrink-0 ${positiveTextCls}`} />
                   <span className={`truncate ${mutedCls}`}>
                     {copy.referralTitle}: +{state.referral.bonusDays}{' '}
                     {copy.daysUnit}
@@ -664,11 +680,11 @@ export function DashboardTab({
                 <button
                   type="button"
                   onClick={onCopyReferral}
-                  className={`ios-btn shrink-0 inline-flex items-center gap-1.5 px-3 min-h-[38px] text-xs font-semibold ${subBtnCls}`}
+                  className={`ios-btn shrink-0 inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold ${subBtnCls}`}
                 >
                   {copiedRef ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <Check className={`w-3.5 h-3.5 ${positiveTextCls}`} />
                       {copy.copiedBtn}
                     </>
                   ) : (

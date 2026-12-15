@@ -37,8 +37,16 @@ export function SavedTab({
   onCopy,
   onShareStory,
 }: SavedTabProps) {
-  const { isDark, cardCls, mutedCls, dividerCls, primaryBtnCls, subBtnCls } =
-    tokens;
+  const {
+    isDark,
+    cardCls,
+    mutedCls,
+    dividerCls,
+    primaryBtnCls,
+    subBtnCls,
+    accentTextCls,
+    positiveTextCls,
+  } = tokens;
   const metrics = useMemo(() => computePortfolioMetrics(state), [state]);
 
   return (
@@ -53,7 +61,7 @@ export function SavedTab({
               {metrics.savedTotalTon > 0 ? (
                 <>
                   ≈ <AnimatedCounter value={metrics.savedTotalTon} />{' '}
-                  <span className="text-base font-mono text-[#6F84FF]">TON</span>
+                  <span className={`text-base font-mono ${accentTextCls}`}>TON</span>
                 </>
               ) : (
                 copy.tabs.saved
@@ -63,7 +71,7 @@ export function SavedTab({
           <a
             href="/api/export/pack"
             download="gems-pack.txt"
-            className={`ios-pill ios-btn inline-flex items-center gap-1.5 px-4 min-h-[42px] text-xs font-semibold ${primaryBtnCls}`}
+            className={`ios-pill ios-btn inline-flex items-center gap-1.5 px-4 min-h-[44px] text-xs font-semibold ${primaryBtnCls}`}
           >
             <Download className="w-3.5 h-3.5" />
             {copy.exportPack}
@@ -90,7 +98,7 @@ export function SavedTab({
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 font-mono font-bold text-sm sm:text-base">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <CheckCircle2 className={`w-4 h-4 shrink-0 ${positiveTextCls}`} />
                     <span className="truncate">@{item.username}</span>
                   </div>
                   <div
@@ -107,12 +115,12 @@ export function SavedTab({
                     type="button"
                     aria-label={`${copy.copyBtn} @${item.username}`}
                     onClick={() => onCopy(item.username)}
-                    className={`ios-btn w-10 h-10 inline-flex items-center justify-center ${subBtnCls}`}
+                    className={`ios-btn w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center ${subBtnCls}`}
                   >
                     {copiedGem === item.username ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <Check className={`w-4 h-4 ${positiveTextCls}`} />
                     ) : (
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-4 h-4" />
                     )}
                   </button>
                   <button
@@ -126,18 +134,18 @@ export function SavedTab({
                         note: copy.savedCount,
                       });
                     }}
-                    className={`ios-btn w-10 h-10 inline-flex items-center justify-center ${subBtnCls}`}
+                    className={`ios-btn w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center ${subBtnCls}`}
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
+                    <Sparkles className="w-4 h-4" />
                   </button>
                   <a
                     href={item.link}
                     target="_blank"
                     rel="noreferrer"
-                    className={`ios-btn inline-flex items-center gap-1 px-3.5 min-h-[40px] text-xs font-semibold whitespace-nowrap ${subBtnCls}`}
+                    className={`ios-btn inline-flex items-center gap-1 px-3.5 min-h-[44px] text-xs font-semibold whitespace-nowrap ${subBtnCls}`}
                   >
                     {copy.openLink}
-                    <ExternalLink className="w-3 h-3" />
+                    <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 </div>
               </StaggerItem>

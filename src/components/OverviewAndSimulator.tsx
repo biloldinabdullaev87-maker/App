@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { Download, RotateCcw, Send, Star } from 'lucide-react';
 import {
+  extractApiErrorMessage,
+  isAbortError,
   runLiveSimulatorCheck,
   runLiveSimulatorFind,
   sendSimulatorInput,
@@ -14,6 +16,7 @@ import type {
   TariffPlan,
 } from '../bot/types';
 import { AnimatedCounter } from './miniapp/iosMotion';
+import { useToast } from './ui/ToastProvider';
 import {
   MP_EASE,
   MagneticActionButton,
@@ -162,6 +165,7 @@ export function OverviewAndSimulator({
   onNavigateTab,
   onOpenMiniApp,
 }: Props) {
+  const { showToast } = useToast();
   const [selectedUserId, setSelectedUserId] = useState<string>(
     store.users[1]?.telegramId || store.users[0]?.telegramId || '100200302',
   );
@@ -189,10 +193,13 @@ export function OverviewAndSimulator({
 
   const chatContainerRef = useRef<HTMLDivElement | null>(null);
   const timersRef = useRef<number[]>([]);
+  const intervalsRef = useRef<number[]>([]);
+  const sendingRef = useRef(false);
 
   useEffect(() => {
     return () => {
       timersRef.current.forEach((t) => window.clearTimeout(t));
+      intervalsRef.current.forEach((i) => window.clearInterval(i));
     };
   }, []);
 
@@ -222,7 +229,8 @@ export function OverviewAndSimulator({
     userBubbleLabel?: string;
     sourceMessageId?: string;
   }) => {
-    if (!activePersona || isSending) return;
+    if (!activePersona || sendingRef.current) return;
+    sendingRef.current = true;
     const label = opts.userBubbleLabel ?? opts.text;
     if (label && !opts.sourceMessageId) {
       setMessages((prev) => [
@@ -391,6 +399,7 @@ export function OverviewAndSimulator({
               ),
             );
           }, 900);
+          intervalsRef.current.push(animInterval);
 
           try {
             const liveRes = await runLiveSimulatorFind({
@@ -444,14 +453,21 @@ export function OverviewAndSimulator({
                 ),
               );
             }
-          } catch {
+          } catch (liveErr) {
             window.clearInterval(animInterval);
+            const errMsg = extractApiErrorMessage(
+              liveErr,
+              'Не удалось завершить живой поиск. Попробуйте снова.',
+            );
+            if (!isAbortError(liveErr)) {
+              showToast(errMsg, { kind: 'error' });
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === tempId
                   ? {
                       ...m,
-                      text: action.missText,
+                      text: `${action.missText}\n\n⚠️ ${errMsg}`,
                       buttons: action.missButtons,
                       edited: true,
                       timestamp: nowTime(),
@@ -522,19 +538,21 @@ export function OverviewAndSimulator({
         }
       }
     } catch (err) {
+      const errMsg = extractApiErrorMessage(err, 'Ошибка обработки команды в симуляторе');
+      if (!isAbortError(err)) {
+        showToast(errMsg, { kind: 'error' });
+      }
       setMessages((prev) => [
         ...prev,
         {
           id: `err_${Date.now()}`,
           sender: 'bot',
-          text:
-            err instanceof Error
-              ? err.message
-              : 'Ошибка обработки команды в симуляторе',
+          text: errMsg,
           timestamp: nowTime(),
         },
       ]);
     } finally {
+      sendingRef.current = false;
       setIsSending(false);
     }
   };
@@ -679,7 +697,7 @@ export function OverviewAndSimulator({
                 id="sim-persona"
                 value={selectedUserId}
                 onChange={(e) => setSelectedUserId(e.target.value)}
-                className="mp-panel-input flex-1 sm:flex-initial min-w-0 min-h-[40px] text-xs font-semibold px-3 py-2"
+                className="mp-panel-input flex-1 sm:flex-initial min-w-0 min-h-[44px] text-xs font-semibold px-3 py-2"
               >
                 {store.users.map((u) => {
                   const active = isUserActive(u);
@@ -700,7 +718,7 @@ export function OverviewAndSimulator({
                 type="button"
                 onClick={resetChat}
                 aria-label="Очистить чат симулятора"
-                className="ios-btn mp-btn-secondary min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[12px] shrink-0"
+                className="ios-btn mp-btn-secondary w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[12px] shrink-0"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -731,7 +749,7 @@ export function OverviewAndSimulator({
                 type="button"
                 disabled={isSending}
                 onClick={() => void handleDispatch({ text: item.cmd })}
-                className="ios-btn mp-btn-secondary px-2.5 py-1 min-h-[30px] text-[11px] font-mono rounded-[10px] whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="ios-btn mp-btn-secondary px-3 py-1.5 min-h-[36px] text-[11px] font-mono rounded-[10px] whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 {item.label}
               </button>
@@ -755,10 +773,10 @@ export function OverviewAndSimulator({
                   className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-[20px] px-4 py-2.5 text-sm leading-relaxed border backdrop-blur-xl ${
+                    className={`max-w-[85%] rounded-[20px] px-4 py-2.5 text-sm leading-relaxed border ${
                       isUser
-                        ? 'bg-[#111113]/[0.84] dark:bg-white/[0.17] text-white border-black/[0.16] dark:border-white/[0.24] shadow-[0_8px_20px_rgba(0,0,0,0.18)]'
-                        : 'bg-white/90 dark:bg-white/[0.07] text-[#111113] dark:text-[#F5F5F7] border-black/[0.07] dark:border-white/[0.10] shadow-[0_8px_24px_rgba(0,0,0,0.08)]'
+                        ? 'bg-[#111113]/[0.88] dark:bg-white/[0.16] text-white border-black/[0.16] dark:border-white/[0.24] shadow-[0_8px_20px_rgba(0,0,0,0.18)]'
+                        : 'bg-white/95 dark:bg-white/[0.08] text-[#111113] dark:text-[#F5F5F7] border-black/[0.07] dark:border-white/[0.11] shadow-[0_8px_24px_rgba(0,0,0,0.08)]'
                     }`}
                   >
                     {isUser ? (
@@ -768,7 +786,10 @@ export function OverviewAndSimulator({
                         if (codeVal.startsWith('/')) {
                           setInputText(codeVal);
                         } else {
-                          void navigator.clipboard?.writeText(codeVal);
+                          void navigator.clipboard
+                            ?.writeText(codeVal)
+                            .then(() => showToast(`Скопировано: ${codeVal}`, { kind: 'success' }))
+                            .catch(() => showToast('Не удалось скопировать', { kind: 'error' }));
                         }
                       })
                     ) : (
@@ -830,7 +851,7 @@ export function OverviewAndSimulator({
                                   key={`${bIdx}_webapp`}
                                   type="button"
                                   onClick={() => onOpenMiniApp?.()}
-                                  className="ios-btn mp-btn-primary px-3 py-1.5 text-xs font-semibold rounded-[12px] whitespace-nowrap"
+                                  className="ios-btn mp-btn-primary px-3 py-1.5 min-h-[36px] text-xs font-semibold rounded-[12px] whitespace-nowrap"
                                 >
                                   {btn.text}
                                 </button>
@@ -840,7 +861,7 @@ export function OverviewAndSimulator({
                                   href={btn.url}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="ios-btn mp-btn-secondary px-3 py-1.5 text-xs font-medium rounded-[12px] whitespace-nowrap"
+                                  className="ios-btn mp-btn-secondary inline-flex items-center px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-[12px] whitespace-nowrap"
                                 >
                                   {btn.text}
                                 </a>
@@ -865,7 +886,7 @@ export function OverviewAndSimulator({
                                           : undefined,
                                     })
                                   }
-                                  className="ios-btn mp-btn-secondary px-3 py-1.5 text-xs font-medium rounded-[12px] whitespace-nowrap"
+                                  className="ios-btn mp-btn-secondary px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-[12px] whitespace-nowrap"
                                 >
                                   {btn.text}
                                 </button>
@@ -907,13 +928,13 @@ export function OverviewAndSimulator({
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               placeholder="Напишите вопрос ИИ или /find, /check aurora, /filters…"
-              className="mp-panel-input flex-1 min-w-0 min-h-[42px] text-base sm:text-sm px-3.5 py-2"
+              className="mp-panel-input flex-1 min-w-0 min-h-[44px] text-base sm:text-sm px-3.5 py-2"
             />
             <MagneticActionButton
               type="submit"
               disabled={isSending || !inputText.trim()}
               ariaLabel="Отправить команду"
-              className="mp-btn-primary inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 min-h-[42px] text-sm font-semibold rounded-[14px] disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="mp-btn-primary inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-sm font-semibold rounded-[14px] disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Send className="w-4 h-4" />
               <span className="hidden sm:inline">Отправить</span>

@@ -31,6 +31,9 @@ export interface MiniAppThemeTokens {
   activeBtnCls: string;
   positiveBtnCls: string;
   dangerBtnCls: string;
+  accentTextCls: string;
+  positiveTextCls: string;
+  violetTextCls: string;
   accentHex: string;
 }
 
@@ -45,29 +48,31 @@ export function createMiniAppThemeTokens(
       : 'bg-[#EEF1F8] text-[#111113]',
     cardCls: isDark ? 'ios-card-dark' : 'ios-card-light',
     titaniumCls: isDark ? 'lg-titanium-dark' : 'lg-titanium-light',
-    mutedCls: isDark ? 'text-white/62' : 'text-[#5C5E68]',
+    mutedCls: isDark ? 'text-white/64' : 'text-[#545763]',
     subtleBorder: isDark ? 'border-white/[0.12]' : 'border-black/[0.08]',
     dividerCls: isDark ? 'divide-white/[0.09]' : 'divide-black/[0.07]',
+    // Inputs & buttons sit inside glass cards: avoid redundant backdrop-blur stacking for crisp 60 FPS
     inputCls: isDark
-      ? 'bg-white/[0.07] border-white/[0.15] text-white placeholder:text-white/38 focus:border-[#7086FF]/70 focus:bg-white/[0.11] focus:outline-none backdrop-blur-xl'
-      : 'bg-white/65 border-black/[0.09] text-[#111113] placeholder:text-black/42 focus:border-[#435BFF]/45 focus:bg-white/90 focus:outline-none backdrop-blur-xl',
-    // Dark theme: white translucent frosted ("белые, но не полностью")
-    // Light theme: dark translucent frosted ("тёмные, но не полные")
+      ? 'bg-white/[0.075] border-white/[0.15] text-white placeholder:text-white/42 focus:border-[#7086FF]/70 focus:bg-white/[0.11] focus:outline-none'
+      : 'bg-white/75 border-black/[0.10] text-[#111113] placeholder:text-black/45 focus:border-[#435BFF]/55 focus:bg-white/95 focus:outline-none',
     primaryBtnCls: isDark
-      ? 'bg-white/[0.20] hover:bg-white/[0.27] active:bg-white/[0.22] text-white border border-white/[0.28] backdrop-blur-2xl shadow-[0_10px_28px_rgba(0,0,0,0.38),inset_0_1px_0_rgba(255,255,255,0.32)]'
-      : 'bg-[#111113]/[0.82] hover:bg-[#111113]/[0.90] active:bg-[#111113]/[0.84] text-white border border-black/[0.16] backdrop-blur-2xl shadow-[0_10px_26px_rgba(17,17,19,0.16),inset_0_1px_0_rgba(255,255,255,0.16)]',
+      ? 'bg-white/[0.21] hover:bg-white/[0.28] active:bg-white/[0.23] text-white border border-white/[0.30] shadow-[0_8px_22px_rgba(0,0,0,0.34),inset_0_1px_0_rgba(255,255,255,0.34)]'
+      : 'bg-[#111113]/[0.86] hover:bg-[#111113]/[0.94] active:bg-[#111113]/[0.88] text-white border border-black/[0.16] shadow-[0_8px_20px_rgba(17,17,19,0.16),inset_0_1px_0_rgba(255,255,255,0.18)]',
     subBtnCls: isDark
-      ? 'bg-white/[0.09] hover:bg-white/[0.15] active:bg-white/[0.12] text-white/92 border border-white/[0.14] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
-      : 'bg-white/55 hover:bg-white/80 active:bg-white/65 text-[#111113] border border-black/[0.08] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.88)]',
+      ? 'bg-white/[0.095] hover:bg-white/[0.15] active:bg-white/[0.12] text-white/94 border border-white/[0.15] shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]'
+      : 'bg-white/68 hover:bg-white/90 active:bg-white/78 text-[#111113] border border-black/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.92)]',
     activeBtnCls: isDark
-      ? 'bg-white/[0.25] text-white border border-white/[0.34] shadow-[0_6px_22px_rgba(83,109,255,0.22),inset_0_1px_0_rgba(255,255,255,0.34)] backdrop-blur-2xl'
-      : 'bg-[#111113]/[0.84] text-white border border-black/[0.18] shadow-[0_6px_18px_rgba(17,17,19,0.16)] backdrop-blur-2xl',
+      ? 'bg-white/[0.25] text-white border border-white/[0.34] shadow-[0_6px_18px_rgba(83,109,255,0.22),inset_0_1px_0_rgba(255,255,255,0.34)]'
+      : 'bg-[#111113]/[0.86] text-white border border-black/[0.18] shadow-[0_6px_16px_rgba(17,17,19,0.16)]',
     positiveBtnCls: isDark
-      ? 'bg-white/[0.18] hover:bg-white/[0.25] text-emerald-300 border border-emerald-400/35 backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]'
-      : 'bg-[#111113]/[0.82] hover:bg-[#111113]/[0.90] text-emerald-300 border border-black/[0.14] backdrop-blur-2xl',
+      ? 'bg-white/[0.18] hover:bg-white/[0.25] text-emerald-300 border border-emerald-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]'
+      : 'bg-[#111113]/[0.86] hover:bg-[#111113]/[0.94] text-emerald-300 border border-black/[0.14]',
     dangerBtnCls: isDark
-      ? 'bg-white/[0.09] hover:bg-white/[0.15] text-rose-300 border border-rose-400/30 backdrop-blur-2xl'
-      : 'bg-white/60 hover:bg-rose-50 text-rose-600 border border-rose-500/20 backdrop-blur-2xl',
+      ? 'bg-white/[0.09] hover:bg-white/[0.15] text-rose-300 border border-rose-400/32'
+      : 'bg-white/72 hover:bg-rose-50 text-rose-700 border border-rose-500/25',
+    accentTextCls: isDark ? 'text-[#8498FF]' : 'text-[#3447DB]',
+    positiveTextCls: isDark ? 'text-emerald-400' : 'text-emerald-700',
+    violetTextCls: isDark ? 'text-[#B2A6FF]' : 'text-[#5B45E0]',
     accentHex: tgAccent || '#536DFF',
   };
 }
@@ -86,24 +91,24 @@ export function rarityAccent(
       label: copy.rarityTop,
       colorCls: isDark ? 'text-amber-300' : 'text-amber-700',
       auraCls: isDark
-        ? 'bg-[radial-gradient(circle_at_100%_0%,_rgba(251,191,36,0.18),_transparent_55%)]'
-        : 'bg-[radial-gradient(circle_at_100%_0%,_rgba(245,158,11,0.14),_transparent_55%)]',
+        ? 'bg-[radial-gradient(circle_at_100%_0%,_rgba(251,191,36,0.16),_transparent_56%)]'
+        : 'bg-[radial-gradient(circle_at_100%_0%,_rgba(245,158,11,0.14),_transparent_56%)]',
     };
   }
   if (ton >= 15) {
     return {
       label: copy.rarityRare,
-      colorCls: isDark ? 'text-[#B2A6FF]' : 'text-[#435BFF]',
+      colorCls: isDark ? 'text-[#B2A6FF]' : 'text-[#3447DB]',
       auraCls: isDark
-        ? 'bg-[radial-gradient(circle_at_100%_0%,_rgba(121,101,255,0.22),_transparent_55%)]'
-        : 'bg-[radial-gradient(circle_at_100%_0%,_rgba(83,109,255,0.14),_transparent_55%)]',
+        ? 'bg-[radial-gradient(circle_at_100%_0%,_rgba(121,101,255,0.20),_transparent_56%)]'
+        : 'bg-[radial-gradient(circle_at_100%_0%,_rgba(83,109,255,0.13),_transparent_56%)]',
     };
   }
   return {
     label: copy.rarityGem,
     colorCls: isDark ? 'text-emerald-300' : 'text-emerald-700',
     auraCls: isDark
-      ? 'bg-[radial-gradient(circle_at_100%_0%,_rgba(48,209,88,0.18),_transparent_55%)]'
-      : 'bg-[radial-gradient(circle_at_100%_0%,_rgba(16,185,129,0.13),_transparent_55%)]',
+      ? 'bg-[radial-gradient(circle_at_100%_0%,_rgba(48,209,88,0.16),_transparent_56%)]'
+      : 'bg-[radial-gradient(circle_at_100%_0%,_rgba(16,185,129,0.12),_transparent_56%)]',
   };
 }

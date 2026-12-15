@@ -30,6 +30,7 @@ export function SubscriptionCardsBlock({
   busy,
   pendingCrypto,
   keyCode,
+  keyError,
   onChangeKeyCode,
   onPayStars,
   onPayCrypto,
@@ -48,14 +49,14 @@ export function SubscriptionCardsBlock({
     planName: string;
   } | null;
   keyCode: string;
+  keyError?: string | null;
   onChangeKeyCode: (val: string) => void;
   onPayStars: (plan?: TariffPlan) => void;
   onPayCrypto: (plan: TariffPlan) => void;
   onConfirmCrypto: (forceSimulatedPaid: boolean) => void;
   onActivateKey: (e: React.FormEvent) => void;
 }) {
-  const { isDark, titaniumCls, subtleBorder, inputCls, primaryBtnCls, subBtnCls } =
-    tokens;
+  const { isDark, subtleBorder, inputCls, primaryBtnCls, subBtnCls } = tokens;
 
   return (
     <div className="space-y-3">
@@ -66,14 +67,14 @@ export function SubscriptionCardsBlock({
           return (
             <div
               key={plan.id}
-              className={`rounded-[22px] p-4 border transition-colors backdrop-blur-2xl ${
+              className={`rounded-[22px] p-4 border transition-colors ${
                 isPopular
                   ? isDark
                     ? 'bg-white/[0.11] border-[#7086FF]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-                    : 'bg-white/80 border-[#435BFF]/30 shadow-[0_8px_24px_rgba(67,91,255,0.08)]'
+                    : 'bg-white/85 border-[#435BFF]/30 shadow-[0_8px_24px_rgba(67,91,255,0.08)]'
                   : isDark
                     ? 'bg-white/[0.05] border-white/[0.12]'
-                    : 'bg-white/55 border-black/[0.07]'
+                    : 'bg-white/65 border-black/[0.08]'
               }`}
             >
               <div className="flex items-center justify-between gap-2 mb-2.5">
@@ -127,7 +128,7 @@ export function SubscriptionCardsBlock({
                 href={pendingCrypto.payUrl}
                 target="_blank"
                 rel="noreferrer"
-                className={`ios-btn inline-flex items-center gap-1.5 px-3.5 min-h-[42px] text-xs font-semibold ${primaryBtnCls}`}
+                className={`ios-btn inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold ${primaryBtnCls}`}
               >
                 {copy.cryptoOpenBot}
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -137,7 +138,7 @@ export function SubscriptionCardsBlock({
                 type="button"
                 disabled={busy}
                 onClick={() => onConfirmCrypto(true)}
-                className={`ios-btn px-3.5 min-h-[42px] text-xs font-semibold disabled:opacity-50 ${primaryBtnCls}`}
+                className={`ios-btn px-3.5 min-h-[44px] text-xs font-semibold disabled:opacity-50 ${primaryBtnCls}`}
               >
                 {copy.cryptoTestPay} ({pendingCrypto.amountUsdt} USDT)
               </button>
@@ -146,7 +147,7 @@ export function SubscriptionCardsBlock({
               type="button"
               disabled={busy}
               onClick={() => onConfirmCrypto(false)}
-              className={`ios-btn px-3.5 min-h-[42px] text-xs font-semibold ${subBtnCls}`}
+              className={`ios-btn px-3.5 min-h-[44px] text-xs font-semibold ${subBtnCls}`}
             >
               {copy.cryptoCheckPay}
             </button>
@@ -156,30 +157,40 @@ export function SubscriptionCardsBlock({
 
       <form
         onSubmit={onActivateKey}
-        className={`pt-3 border-t flex items-center gap-2 ${subtleBorder}`}
+        noValidate
+        className={`pt-3 border-t space-y-1.5 ${subtleBorder}`}
       >
-        <label htmlFor="miniapp-key-input" className="sr-only">
-          {copy.keyPlaceholder}
-        </label>
-        <input
-          id="miniapp-key-input"
-          type="text"
-          value={keyCode}
-          onChange={(e) => onChangeKeyCode(e.target.value)}
-          placeholder={copy.keyPlaceholder}
-          className={`ios-btn flex-1 min-w-0 text-xs font-mono uppercase px-3.5 min-h-[44px] border ${inputCls}`}
-        />
-        <button
-          type="submit"
-          disabled={busy || !keyCode.trim()}
-          aria-label={copy.keyActivateBtn}
-          className={`ios-btn inline-flex items-center gap-1.5 px-4 min-h-[44px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${subBtnCls}`}
-        >
-          <KeyRound className="w-3.5 h-3.5" />
-          {copy.keyActivateBtn}
-        </button>
+        <div className="flex items-center gap-2">
+          <label htmlFor="miniapp-key-input" className="sr-only">
+            {copy.keyPlaceholder}
+          </label>
+          <input
+            id="miniapp-key-input"
+            type="text"
+            value={keyCode}
+            aria-invalid={Boolean(keyError)}
+            onChange={(e) => onChangeKeyCode(e.target.value)}
+            placeholder={copy.keyPlaceholder}
+            className={`ios-btn flex-1 min-w-0 text-xs font-mono uppercase px-3.5 min-h-[44px] border ${
+              keyError ? 'border-rose-400/70' : ''
+            } ${inputCls}`}
+          />
+          <button
+            type="submit"
+            disabled={busy}
+            aria-label={copy.keyActivateBtn}
+            className={`ios-btn inline-flex items-center gap-1.5 px-4 min-h-[44px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${subBtnCls}`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            {copy.keyActivateBtn}
+          </button>
+        </div>
+        {keyError && (
+          <p role="alert" className="text-[11px] font-semibold text-rose-400 px-1">
+            {keyError}
+          </p>
+        )}
       </form>
-      <div className="hidden">{titaniumCls}</div>
     </div>
   );
 }
@@ -232,7 +243,7 @@ export function NotificationsSheet({
               className={`p-3.5 rounded-[18px] border flex items-center justify-between gap-3 ${
                 isDark
                   ? 'bg-white/[0.06] border-white/[0.12]'
-                  : 'bg-black/[0.03] border-black/[0.07]'
+                  : 'bg-black/[0.03] border-black/[0.08]'
               }`}
             >
               <div className="min-w-0">
@@ -250,7 +261,7 @@ export function NotificationsSheet({
                   onClose();
                   onJumpTab(alert.kind === 'bid_drop' ? 'bids' : 'search');
                 }}
-                className={`ios-btn shrink-0 px-3 min-h-[38px] text-xs font-semibold ${subBtnCls}`}
+                className={`ios-btn shrink-0 px-3.5 min-h-[44px] text-xs font-semibold ${subBtnCls}`}
               >
                 {copy.openLink}
               </button>
@@ -281,7 +292,8 @@ export function LotDetailSheet({
   onCopy: (username: string) => void;
   onWatch: (username: string) => void;
 }) {
-  const { isDark, titaniumCls, mutedCls, primaryBtnCls, subBtnCls } = tokens;
+  const { isDark, titaniumCls, mutedCls, primaryBtnCls, subBtnCls, positiveTextCls } =
+    tokens;
 
   return (
     <BottomSheet
@@ -378,7 +390,7 @@ export function LotDetailSheet({
                 </span>
                 <div className="flex items-center gap-2">
                   {detailLot.tracker.dropPercent > 0 && (
-                    <span className="font-mono text-xs font-bold text-emerald-400 tabular-nums">
+                    <span className={`font-mono text-xs font-bold tabular-nums ${positiveTextCls}`}>
                       -{detailLot.tracker.dropPercent}%
                     </span>
                   )}
@@ -464,7 +476,7 @@ export function StoriesSheet({
           >
             <BorderBeam colorFrom="#F5D98C" colorTo="#A99BFF" duration={9} />
             <div className="relative z-10 space-y-2">
-              <div className="text-[10px] font-mono font-bold uppercase tracking-[0.18em] text-white/75">
+              <div className="text-[11px] font-mono font-semibold text-white/80">
                 Gem Hunter · Verified
               </div>
               <div className="font-mono text-2xl font-black tracking-tight">
@@ -473,7 +485,7 @@ export function StoriesSheet({
               <div className="text-sm font-bold text-[#F5D98C] tabular-nums">
                 ≈ {storiesCard.ton} TON
               </div>
-              <p className="text-xs text-white/80 max-w-xs mx-auto">
+              <p className="text-xs text-white/85 max-w-xs mx-auto">
                 {storiesCard.note}
               </p>
             </div>

@@ -17,7 +17,9 @@ import {
   grantFreeAccessByTarget,
   grantSubscription,
   hasActiveSubscription,
+  isPublicHttpsMiniAppUrl,
   markUsernameLocked,
+  normalizeMiniAppUrl,
   parseBulkPackLines,
   processBotInput,
   processSuccessfulPayment,
@@ -56,6 +58,16 @@ import {
 import { checkSingleUsername, runGemSearch } from './src/bot/finder/search.ts';
 import { createInitialStore } from './src/bot/seed.ts';
 import { generateStandaloneBotScript } from './src/bot/standaloneTemplate.ts';
+import {
+  clampInt,
+  clampNumber,
+  isSafeHttpUrl,
+  sanitizeAccessKeyCode,
+  SYNTHETIC_DEMO_IDS,
+  timingSafeCompareStrings,
+  verifyCryptoBotSignature,
+  verifyTelegramInitData,
+} from './src/bot/telegramAuth.ts';
 import type {
   AccessKey,
   BotAction,
@@ -91,10 +103,95 @@ const ADMIN_IDS = (process.env.TELEGRAM_ADMIN_ID || '')
 const WEBHOOK_SECRET = process.env.BOT_WEBHOOK_SECRET?.trim() || '';
 const APP_URL = process.env.APP_URL?.trim() || '';
 const ENV_MINI_APP_URL = process.env.MINI_APP_URL?.trim() || '';
+const ENV_SHARED_URL = (
+  process.env.SHARED_APP_URL ||
+  process.env.PUBLIC_APP_URL ||
+  ''
+).trim();
 const EFFECT_PARTY_ID = '5046509860389126442';
 
+let detectedPublicMiniAppUrl = '';
+
 function isPublicHttpsUrl(url: string): boolean {
-  return url.startsWith('https://') && !url.includes('://ais-dev-');
+  return isPublicHttpsMiniAppUrl(url);
+}
+
+function deriveSharedCandidateUrl(): string {
+  if (isPublicHttpsUrl(ENV_SHARED_URL)) {
+    return normalizeMiniAppUrl(ENV_SHARED_URL);
+  }
+  if (APP_URL.includes('://ais-dev-')) {
+    return normalizeMiniAppUrl(APP_URL.replace('://ais-dev-', '://ais-pre-'));
+  }
+  if (isPublicHttpsUrl(APP_URL)) {
+    return normalizeMiniAppUrl(APP_URL);
+  }
+  return '';
+}
+
+async function isPublicHealthReachable(candidateUrl: string): Promise<{
+  reachable: boolean;
+  reason?: string;
+}> {
+  const normalized = normalizeMiniAppUrl(candidateUrl);
+  if (!isPublicHttpsUrl(normalized)) {
+    return {
+      reachable: false,
+      reason: 'Нужен публичный HTTPS-адрес (не ais-dev и не HTTP).',
+    };
+  }
+  try {
+    const parsed = new URL(normalized);
+    const res = await fetch(`${parsed.origin}/api/health`, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(4500),
+      headers: { Accept: 'application/json' },
+    });
+    const loc = res.headers.get('location') || '';
+    if (res.status >= 300 && res.status < 400) {
+      if (loc.includes('accounts.google.com') || loc.includes('ServiceLogin')) {
+        return {
+          reachable: false,
+          reason:
+            'Адрес закрыт входом Google. Нажмите Publish в AI Studio или вставьте домен Render / Koyeb / Railway.',
+        };
+      }
+      return {
+        reachable: false,
+        reason: `Сервер перенаправляет (HTTP ${res.status}) — нужен прямой публичный доступ без авторизации.`,
+      };
+    }
+    if (!res.ok) {
+      return {
+        reachable: false,
+        reason: `Сервер вернул HTTP ${res.status}. Проверьте, что приложение опубликовано и запущено.`,
+      };
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        reachable: false,
+        reason: 'Ответ не является API приложения (возможно, открывается страница входа).',
+      };
+    }
+    const json = (await res.json()) as { ok?: boolean };
+    if (json && json.ok === true) {
+      return { reachable: true };
+    }
+    return {
+      reachable: false,
+      reason: 'Сервер ответил, но не подтвердил готовность Mini App.',
+    };
+  } catch (err) {
+    return {
+      reachable: false,
+      reason:
+        err instanceof Error
+          ? `Не удалось проверить адрес: ${err.message}`
+          : 'Сетевая ошибка при проверке публичного адреса.',
+    };
+  }
 }
 
 function isSyntheticSeedId(id: string): boolean {
@@ -242,11 +339,14 @@ let store: BotStoreData = loadStore();
 
 function resolvePublicMiniAppUrl(): string {
   const custom = (store.settings.miniAppUrl || '').trim();
-  if (isPublicHttpsUrl(custom)) return custom;
-  if (isPublicHttpsUrl(ENV_MINI_APP_URL)) return ENV_MINI_APP_URL;
+  if (isPublicHttpsUrl(custom)) return normalizeMiniAppUrl(custom);
+  if (isPublicHttpsUrl(ENV_MINI_APP_URL)) return normalizeMiniAppUrl(ENV_MINI_APP_URL);
   if (APP_URL) {
-    const candidate = `${APP_URL.replace(/\/$/, '')}/miniapp`;
+    const candidate = normalizeMiniAppUrl(APP_URL);
     if (isPublicHttpsUrl(candidate)) return candidate;
+  }
+  if (isPublicHttpsUrl(detectedPublicMiniAppUrl)) {
+    return normalizeMiniAppUrl(detectedPublicMiniAppUrl);
   }
   return '';
 }
@@ -259,6 +359,7 @@ interface TelegramStatus {
   miniAppUrl: string;
   miniAppPublic: boolean;
   isPrivateDevUrl: boolean;
+  suggestedMiniAppUrl?: string;
   lastError: string | null;
 }
 
@@ -276,6 +377,7 @@ const tgStatus: TelegramStatus = {
     (APP_URL ? `${APP_URL.replace(/\/$/, '')}/miniapp` : '/?miniapp=1'),
   miniAppPublic: Boolean(initialPublicMiniApp),
   isPrivateDevUrl: APP_URL.includes('://ais-dev-') && !initialPublicMiniApp,
+  suggestedMiniAppUrl: deriveSharedCandidateUrl() || undefined,
   lastError: null,
 };
 
@@ -286,6 +388,7 @@ async function syncTelegramMenuButton(): Promise<void> {
     (APP_URL ? `${APP_URL.replace(/\/$/, '')}/miniapp` : '/?miniapp=1');
   tgStatus.miniAppPublic = Boolean(publicUrl);
   tgStatus.isPrivateDevUrl = APP_URL.includes('://ais-dev-') && !publicUrl;
+  tgStatus.suggestedMiniAppUrl = deriveSharedCandidateUrl() || undefined;
 
   if (!BOT_TOKEN) return;
   if (publicUrl) {
@@ -504,11 +607,11 @@ async function createCryptoInvoiceForUser(
 
 async function verifyAndFulfillCryptoInvoice(
   invoiceId: string,
-  opts?: { forceSimulatedPaid?: boolean },
+  opts?: { forceSimulatedPaid?: boolean; expectedTelegramId?: string },
 ): Promise<{
   ok: boolean;
   alreadyPaid?: boolean;
-  status: 'paid' | 'active' | 'expired' | 'not_found';
+  status: 'paid' | 'active' | 'expired' | 'not_found' | 'forbidden';
   record?: CryptoInvoiceRecord;
   actions?: BotAction[];
 }> {
@@ -516,6 +619,9 @@ async function verifyAndFulfillCryptoInvoice(
   const record = list.find((inv) => inv.invoiceId === invoiceId);
   if (!record) {
     return { ok: false, status: 'not_found' };
+  }
+  if (opts?.expectedTelegramId && record.telegramId !== opts.expectedTelegramId) {
+    return { ok: false, status: 'forbidden', record };
   }
   if (record.status === 'paid') {
     return { ok: true, alreadyPaid: true, status: 'paid', record };
@@ -1615,6 +1721,16 @@ async function startTelegramBotIfConfigured(): Promise<void> {
       ],
     });
 
+    if (!resolvePublicMiniAppUrl()) {
+      const candidate = deriveSharedCandidateUrl();
+      if (candidate) {
+        const probe = await isPublicHealthReachable(candidate);
+        if (probe.reachable) {
+          detectedPublicMiniAppUrl = candidate;
+        }
+      }
+    }
+
     await syncTelegramMenuButton();
 
     const webhookInfo = await callTelegramApi('getWebhookInfo', {});
@@ -1688,6 +1804,12 @@ async function pollLoop(): Promise<void> {
 
 async function createServer(): Promise<void> {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
   app.use(
     express.json({
       limit: '2mb',
@@ -1695,6 +1817,20 @@ async function createServer(): Promise<void> {
         (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
       },
     }),
+  );
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.parse.failed') {
+        res.status(400).json({ error: 'Некорректный JSON в теле запроса' });
+        return;
+      }
+      next(err);
+    },
   );
 
   app.get('/api/health', (_req, res) => {
@@ -1706,14 +1842,43 @@ async function createServer(): Promise<void> {
     });
   });
 
-  app.get('/api/bot/state', (_req, res) => {
+  app.get('/api/bot/state', (req, res) => {
+    if (!resolvePublicMiniAppUrl()) {
+      const host = (req.get('x-forwarded-host') || req.get('host') || '').trim();
+      const proto = (req.get('x-forwarded-proto') || req.protocol || '').toLowerCase();
+      if (
+        host &&
+        proto === 'https' &&
+        !host.includes('ais-dev-') &&
+        !host.includes('localhost') &&
+        !host.includes('127.0.0.1')
+      ) {
+        const runtimeCandidate = normalizeMiniAppUrl(`https://${host}/miniapp`);
+        if (isPublicHttpsUrl(runtimeCandidate)) {
+          detectedPublicMiniAppUrl = runtimeCandidate;
+          void syncTelegramMenuButton();
+        }
+      }
+    }
+    tgStatus.suggestedMiniAppUrl = deriveSharedCandidateUrl() || undefined;
     res.json({ store, status: tgStatus });
   });
 
-  app.post('/api/bot/settings', (req, res) => {
+  app.post('/api/bot/settings', async (req, res) => {
     const body = req.body as Partial<BotStoreData['settings']>;
-    if (!body || typeof body !== 'object') {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
       res.status(400).json({ error: 'Некорректные настройки' });
+      return;
+    }
+    if (typeof body.miniAppUrl === 'string' && !isSafeHttpUrl(body.miniAppUrl)) {
+      res.status(400).json({ error: 'Mini App URL должен начинаться с https:// или http://' });
+      return;
+    }
+    if (
+      body.minTon !== undefined &&
+      (typeof body.minTon !== 'number' || !Number.isFinite(body.minTon) || body.minTon < 1 || body.minTon > 10000)
+    ) {
+      res.status(400).json({ error: 'Минимальная оценка TON должна быть от 1 до 10000' });
       return;
     }
     store = {
@@ -1721,29 +1886,32 @@ async function createServer(): Promise<void> {
       settings: {
         ...store.settings,
         ...(typeof body.botName === 'string' && body.botName.trim()
-          ? { botName: body.botName.trim() }
+          ? { botName: body.botName.trim().slice(0, 80) }
           : {}),
         ...(typeof body.paywallEnabled === 'boolean'
           ? { paywallEnabled: body.paywallEnabled }
           : {}),
         ...(typeof body.freeTrialSearches === 'number' &&
-        body.freeTrialSearches >= 0
-          ? { freeTrialSearches: Math.floor(body.freeTrialSearches) }
+        Number.isFinite(body.freeTrialSearches)
+          ? { freeTrialSearches: clampInt(body.freeTrialSearches, 0, 1000, store.settings.freeTrialSearches) }
           : {}),
-        ...(typeof body.autoTrialHours === 'number' && body.autoTrialHours >= 0
-          ? { autoTrialHours: Math.floor(body.autoTrialHours) }
+        ...(typeof body.autoTrialHours === 'number' &&
+        Number.isFinite(body.autoTrialHours)
+          ? { autoTrialHours: clampInt(body.autoTrialHours, 0, 8760, store.settings.autoTrialHours ?? 0) }
           : {}),
         ...(typeof body.simulatedSearchDelayMs === 'number' &&
-        body.simulatedSearchDelayMs >= 200
+        Number.isFinite(body.simulatedSearchDelayMs)
           ? {
-              simulatedSearchDelayMs: Math.min(
+              simulatedSearchDelayMs: clampInt(
+                body.simulatedSearchDelayMs,
+                200,
                 20000,
-                Math.floor(body.simulatedSearchDelayMs),
+                store.settings.simulatedSearchDelayMs,
               ),
             }
           : {}),
-        ...(typeof body.minTon === 'number' && body.minTon >= 1
-          ? { minTon: Math.floor(body.minTon) }
+        ...(typeof body.minTon === 'number' && Number.isFinite(body.minTon)
+          ? { minTon: clampInt(body.minTon, 1, 10000, store.settings.minTon) }
           : {}),
         ...(typeof body.wordsOnly === 'boolean'
           ? { wordsOnly: body.wordsOnly }
@@ -1762,7 +1930,11 @@ async function createServer(): Promise<void> {
           ? { aiReplyInGroups: body.aiReplyInGroups }
           : {}),
         ...(typeof body.miniAppUrl === 'string'
-          ? { miniAppUrl: body.miniAppUrl.trim() }
+          ? {
+              miniAppUrl: body.miniAppUrl.trim()
+                ? normalizeMiniAppUrl(body.miniAppUrl).slice(0, 300)
+                : '',
+            }
           : {}),
         texts: {
           ...store.settings.texts,
@@ -1771,36 +1943,36 @@ async function createServer(): Promise<void> {
                 welcome:
                   typeof body.texts.welcome === 'string' &&
                   body.texts.welcome.trim()
-                    ? body.texts.welcome.trim()
+                    ? body.texts.welcome.trim().slice(0, 4000)
                     : store.settings.texts.welcome,
                 searching:
                   typeof body.texts.searching === 'string' &&
                   body.texts.searching.trim()
-                    ? body.texts.searching.trim()
+                    ? body.texts.searching.trim().slice(0, 500)
                     : store.settings.texts.searching,
                 notFound:
                   typeof body.texts.notFound === 'string' &&
                   body.texts.notFound.trim()
-                    ? body.texts.notFound.trim()
+                    ? body.texts.notFound.trim().slice(0, 1000)
                     : store.settings.texts.notFound,
                 foundHeader:
                   typeof body.texts.foundHeader === 'string' &&
                   body.texts.foundHeader.trim()
-                    ? body.texts.foundHeader.trim()
+                    ? body.texts.foundHeader.trim().slice(0, 500)
                     : store.settings.texts.foundHeader,
                 paywall:
                   typeof body.texts.paywall === 'string' &&
                   body.texts.paywall.trim()
-                    ? body.texts.paywall.trim()
+                    ? body.texts.paywall.trim().slice(0, 2000)
                     : store.settings.texts.paywall,
                 help:
                   typeof body.texts.help === 'string' && body.texts.help.trim()
-                    ? body.texts.help.trim()
+                    ? body.texts.help.trim().slice(0, 4000)
                     : store.settings.texts.help,
                 activated:
                   typeof body.texts.activated === 'string' &&
                   body.texts.activated.trim()
-                    ? body.texts.activated.trim()
+                    ? body.texts.activated.trim().slice(0, 1000)
                     : store.settings.texts.activated,
               }
             : {}),
@@ -1808,8 +1980,91 @@ async function createServer(): Promise<void> {
       },
     };
     saveStore(store);
-    void syncTelegramMenuButton();
+    await syncTelegramMenuButton();
     res.json({ store, status: tgStatus });
+  });
+
+  app.post('/api/bot/miniapp/probe', async (req, res) => {
+    const body = (req.body || {}) as { candidateUrl?: string };
+    let candidate = typeof body.candidateUrl === 'string' ? body.candidateUrl.trim() : '';
+
+    if (candidate && !isSafeHttpUrl(candidate)) {
+      res.status(400).json({ error: 'Mini App URL должен начинаться с https://' });
+      return;
+    }
+
+    if (!candidate) {
+      const host = (req.get('x-forwarded-host') || req.get('host') || '').trim();
+      const proto = (req.get('x-forwarded-proto') || req.protocol || '').toLowerCase();
+      if (
+        host &&
+        proto === 'https' &&
+        !host.includes('ais-dev-') &&
+        !host.includes('localhost') &&
+        !host.includes('127.0.0.1')
+      ) {
+        candidate = `https://${host}/miniapp`;
+      } else {
+        candidate = deriveSharedCandidateUrl();
+      }
+    }
+
+    if (!candidate) {
+      res.json({
+        ok: true,
+        reachable: false,
+        miniAppUrl: '',
+        reason: 'Нет публичного HTTPS-кандидата. Введите URL вашего деплоя вручную.',
+        store,
+        status: tgStatus,
+      });
+      return;
+    }
+
+    const normalized = normalizeMiniAppUrl(candidate);
+    if (!isPublicHttpsUrl(normalized)) {
+      res.json({
+        ok: true,
+        reachable: false,
+        miniAppUrl: normalized || candidate,
+        reason:
+          'Приватный dev-адрес (ais-dev) или HTTP не подходит для Telegram. Используйте опубликованный ais-pre URL или домен Render / Koyeb.',
+        store,
+        status: tgStatus,
+      });
+      return;
+    }
+
+    const probe = await isPublicHealthReachable(normalized);
+    if (probe.reachable) {
+      detectedPublicMiniAppUrl = normalized;
+      store = {
+        ...store,
+        settings: {
+          ...store.settings,
+          miniAppUrl: normalized,
+        },
+      };
+      saveStore(store);
+      await syncTelegramMenuButton();
+      res.json({
+        ok: true,
+        reachable: true,
+        miniAppUrl: normalized,
+        store,
+        status: tgStatus,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      reachable: false,
+      miniAppUrl: normalized,
+      reason: probe.reason,
+      store,
+      status: tgStatus,
+    });
   });
 
   app.post('/api/pack/add', (req, res) => {
@@ -1820,24 +2075,25 @@ async function createServer(): Promise<void> {
       estimateTon?: number | null;
     };
     const cleaned = normalizeQuery(body.username || '');
-    if (!cleaned) {
-      res.status(400).json({ error: 'Укажите корректный username' });
+    if (!cleaned || !isValidUsername(cleaned)) {
+      res.status(400).json({ error: 'Укажите корректный username (5–32 лат. символа)' });
       return;
     }
     if (store.pack.some((p) => p.username === cleaned)) {
       res.status(400).json({ error: `Юз @${cleaned} уже есть в пачке` });
       return;
     }
+    const safeEstimate =
+      typeof body.estimateTon === 'number' && Number.isFinite(body.estimateTon) && body.estimateTon > 0
+        ? clampNumber(body.estimateTon, 1, 1_000_000, 1)
+        : null;
     const entry: PackEntry = {
       id: `pack_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       username: cleaned,
       displayValue: `@${cleaned}`,
-      category: (body.category || '').trim() || 'Основная пачка',
-      note: (body.note || '').trim() || 'Добавлено вручную',
-      estimateTon:
-        typeof body.estimateTon === 'number' && body.estimateTon > 0
-          ? body.estimateTon
-          : null,
+      category: (body.category || '').trim().slice(0, 64) || 'Основная пачка',
+      note: (body.note || '').trim().slice(0, 240) || 'Добавлено вручную',
+      estimateTon: safeEstimate,
       link: `https://t.me/${cleaned}`,
       createdAt: new Date().toISOString(),
     };
@@ -1852,16 +2108,20 @@ async function createServer(): Promise<void> {
       res.status(400).json({ error: 'Вставьте хотя бы одну строку для импорта' });
       return;
     }
+    if (body.rawText.length > 512_000) {
+      res.status(400).json({ error: 'Файл импорта слишком большой (лимит 500 КБ)' });
+      return;
+    }
     const parsed = parseBulkPackLines(
       body.rawText,
-      body.defaultCategory?.trim() || 'Импорт пачки',
+      body.defaultCategory?.trim().slice(0, 64) || 'Импорт пачки',
     );
     if (parsed.length === 0) {
       res.status(400).json({ error: 'Не найдено корректных юзов для импорта' });
       return;
     }
     const existingSet = new Set(store.pack.map((p) => p.username));
-    const uniqueNew = parsed.filter((p) => !existingSet.has(p.username));
+    const uniqueNew = parsed.filter((p) => !existingSet.has(p.username)).slice(0, 5000);
     store = { ...store, pack: [...uniqueNew, ...store.pack] };
     saveStore(store);
     res.json({
@@ -1918,31 +2178,39 @@ async function createServer(): Promise<void> {
     if (
       !body.name?.trim() ||
       typeof body.durationDays !== 'number' ||
-      body.durationDays <= 0 ||
+      !Number.isFinite(body.durationDays) ||
+      body.durationDays < 1 ||
+      body.durationDays > 36500 ||
       typeof body.starsPrice !== 'number' ||
-      body.starsPrice <= 0
+      !Number.isFinite(body.starsPrice) ||
+      body.starsPrice < 1 ||
+      body.starsPrice > 1_000_000
     ) {
-      res.status(400).json({ error: 'Заполните название, дни и цену в звёздах' });
+      res.status(400).json({ error: 'Заполните корректные название, срок (1–36500 дн.) и цену Stars' });
       return;
     }
     const id = body.id || `plan_${Date.now()}`;
+    const safeDays = clampInt(body.durationDays, 1, 36500, 7);
+    const safeStars = clampInt(body.starsPrice, 1, 1_000_000, 25);
     const nextPlan: TariffPlan = {
       id,
-      name: body.name.trim(),
-      audience: body.audience?.trim() || 'Стандартный доступ',
-      durationDays: Math.floor(body.durationDays),
-      starsPrice: Math.floor(body.starsPrice),
+      name: body.name.trim().slice(0, 80),
+      audience: body.audience?.trim().slice(0, 140) || 'Стандартный доступ',
+      durationDays: safeDays,
+      starsPrice: safeStars,
       rubPrice:
-        typeof body.rubPrice === 'number' && body.rubPrice > 0
-          ? Math.floor(body.rubPrice)
-          : Math.floor(body.starsPrice * 2),
+        typeof body.rubPrice === 'number' && Number.isFinite(body.rubPrice) && body.rubPrice > 0
+          ? clampInt(body.rubPrice, 1, 10_000_000, safeStars * 2)
+          : safeStars * 2,
       usdtPrice:
-        typeof body.usdtPrice === 'number' && body.usdtPrice > 0
-          ? Number(body.usdtPrice.toFixed(2))
-          : Math.max(0.5, Number((body.starsPrice / 50).toFixed(2))),
+        typeof body.usdtPrice === 'number' && Number.isFinite(body.usdtPrice) && body.usdtPrice > 0
+          ? Number(clampNumber(body.usdtPrice, 0.01, 100_000, 0.5).toFixed(2))
+          : Math.max(0.5, Number((safeStars / 50).toFixed(2))),
       maxSearchesPerDay:
-        typeof body.maxSearchesPerDay === 'number' && body.maxSearchesPerDay > 0
-          ? Math.floor(body.maxSearchesPerDay)
+        typeof body.maxSearchesPerDay === 'number' &&
+        Number.isFinite(body.maxSearchesPerDay) &&
+        body.maxSearchesPerDay > 0
+          ? clampInt(body.maxSearchesPerDay, 1, 10_000, 100)
           : null,
       active: body.active ?? true,
     };
@@ -1984,29 +2252,37 @@ async function createServer(): Promise<void> {
       resolvedTariffId = tariff.id;
       resolvedName = tariff.name;
       resolvedDays = tariff.durationDays;
-    } else if (typeof body.durationDays === 'number' && body.durationDays > 0) {
-      resolvedDays = Math.floor(body.durationDays);
+    } else if (
+      typeof body.durationDays === 'number' &&
+      Number.isFinite(body.durationDays) &&
+      body.durationDays >= 1
+    ) {
+      resolvedDays = clampInt(body.durationDays, 1, 36500, 30);
       resolvedName =
-        body.tariffName?.trim() ||
+        body.tariffName?.trim().slice(0, 80) ||
         (resolvedDays >= 3650
           ? 'Безлимит (навсегда)'
           : `Ключ · ${resolvedDays} дн.`);
     } else {
-      res.status(400).json({ error: 'Выберите тариф или укажите срок в днях' });
+      res.status(400).json({ error: 'Выберите тариф или укажите срок (1–36500 дн.)' });
       return;
     }
 
-    const maxUses =
-      typeof body.maxUses === 'number' && body.maxUses > 0
-        ? Math.floor(body.maxUses)
-        : 1;
-    const code = (
-      body.customCode?.trim() ||
-      `PACK-${resolvedDays}D-${Math.random()
+    const maxUses = clampInt(body.maxUses, 1, 10_000, 1);
+    let code: string;
+    if (body.customCode && body.customCode.trim()) {
+      const cleanedCode = sanitizeAccessKeyCode(body.customCode);
+      if (!cleanedCode) {
+        res.status(400).json({ error: 'Код ключа: 3–40 символов (A-Z, 0-9, -, _)' });
+        return;
+      }
+      code = cleanedCode;
+    } else {
+      code = `PACK-${resolvedDays}D-${Math.random()
         .toString(36)
         .slice(2, 7)
-        .toUpperCase()}`
-    ).toUpperCase();
+        .toUpperCase()}`;
+    }
 
     if (store.keys.some((k) => k.code.toUpperCase() === code)) {
       res.status(400).json({ error: 'Ключ с таким кодом уже существует' });
@@ -2052,14 +2328,11 @@ async function createServer(): Promise<void> {
 
   app.post('/api/users/:telegramId/grant', (req, res) => {
     const body = req.body as { days?: number; planName?: string };
-    const days =
-      typeof body.days === 'number' && body.days > 0
-        ? Math.floor(body.days)
-        : 7;
+    const days = clampInt(body.days, 1, 36500, 7);
     const granted = grantSubscription(
       store,
       req.params.telegramId,
-      body.planName?.trim() || `Ручной доступ (${days} дн.)`,
+      body.planName?.trim().slice(0, 80) || `Ручной доступ (${days} дн.)`,
       days,
     );
     store = granted.store;
@@ -2083,6 +2356,10 @@ async function createServer(): Promise<void> {
 
   app.post('/api/users/:telegramId/role', (req, res) => {
     const body = req.body as { role?: 'user' | 'admin'; blocked?: boolean };
+    if (body.role !== undefined && body.role !== 'user' && body.role !== 'admin') {
+      res.status(400).json({ error: 'Некорректная роль пользователя' });
+      return;
+    }
     store = {
       ...store,
       users: store.users.map((u) =>
@@ -2103,12 +2380,13 @@ async function createServer(): Promise<void> {
 
   app.post('/api/users/grant-free', (req, res) => {
     const body = req.body as { target?: string; days?: number; planName?: string };
+    const days = clampInt(body.days, 1, 36500, 30);
     const outcome = grantFreeAccessByTarget(
       store,
       body.target || '',
-      typeof body.days === 'number' && body.days > 0 ? body.days : 30,
+      days,
       new Date(),
-      body.planName,
+      body.planName?.trim().slice(0, 80),
     );
     if (outcome.error || !outcome.user) {
       res.status(400).json({ error: outcome.error || 'Не удалось выдать доступ' });
@@ -2398,6 +2676,10 @@ async function createServer(): Promise<void> {
   app.post('/api/simulator/live-check', async (req, res) => {
     const body = req.body as { username?: string };
     const clean = normalizeQuery(body.username || '');
+    if (!clean || !isValidUsername(clean)) {
+      res.status(400).json({ error: 'Укажите корректный username (5–8 латинских букв)' });
+      return;
+    }
     try {
       const previouslyLocked = store.checks.find(
         (c) => c.username === clean && c.status === 'locked',
@@ -2450,37 +2732,16 @@ async function createServer(): Promise<void> {
       ''
     ).trim();
 
-    if (rawInitData && BOT_TOKEN) {
-      const params = new URLSearchParams(rawInitData);
-      const hash = params.get('hash');
-      if (!hash) return null;
-      const pairs: string[] = [];
-      for (const [k, v] of params.entries()) {
-        if (k !== 'hash') pairs.push(`${k}=${v}`);
+    if (rawInitData) {
+      const verified = verifyTelegramInitData(rawInitData, BOT_TOKEN);
+      if (!verified.ok) {
+        return null;
       }
-      pairs.sort();
-      const dataCheckString = pairs.join('\n');
-      const secretKey = crypto
-        .createHmac('sha256', 'WebAppData')
-        .update(BOT_TOKEN)
-        .digest();
-      const expectedHash = crypto
-        .createHmac('sha256', secretKey)
-        .update(dataCheckString)
-        .digest('hex');
-      if (expectedHash !== hash) return null;
-
-      const userJson = params.get('user');
-      if (!userJson) return null;
-      const tgUser = JSON.parse(userJson) as {
-        id: number;
-        username?: string;
-        first_name?: string;
-      };
-      const tgId = String(tgUser.id);
+      const tgUser = verified.user;
+      const tgId = tgUser.id;
       let existing = store.users.find((u) => u.telegramId === tgId);
       const hasRealAdmin = store.users.some(
-        (u) => !['100200300', '100200301', '100200302'].includes(u.telegramId) && u.role === 'admin',
+        (u) => !SYNTHETIC_DEMO_IDS.has(u.telegramId) && u.role === 'admin',
       );
       if (!existing) {
         const isAdminRole =
@@ -2498,7 +2759,7 @@ async function createServer(): Promise<void> {
         existing = {
           telegramId: tgId,
           username: tgUser.username || `user_${tgId}`,
-          firstName: tgUser.first_name || 'Пользователь',
+          firstName: tgUser.firstName || 'Пользователь',
           role: isAdminRole ? 'admin' : 'user',
           subscriptionExpiresAt: trialExpiry,
           activePlanName:
@@ -2515,18 +2776,31 @@ async function createServer(): Promise<void> {
         };
         store = { ...store, users: [existing, ...store.users] };
         saveStore(store);
+      } else {
+        existing.lastActiveAt = new Date().toISOString();
       }
-      return { user: existing, verifiedTelegram: true };
+      if (existing.blocked) {
+        return null;
+      }
+      return { user: existing, verifiedTelegram: Boolean(BOT_TOKEN) };
     }
 
-    // Preview / browser testing mode when opened outside Telegram
-    const previewId =
+    // Preview / browser testing mode ONLY allows synthetic demo personas (never real user/admin accounts)
+    const requestedPreviewId = (
       req.header('x-preview-user-id') ||
       (typeof req.query.userId === 'string' ? req.query.userId : '') ||
-      store.users[1]?.telegramId ||
-      store.users[0]?.telegramId;
-    const found =
-      store.users.find((u) => u.telegramId === previewId) || store.users[0];
+      ''
+    ).trim();
+
+    if (requestedPreviewId && !SYNTHETIC_DEMO_IDS.has(requestedPreviewId)) {
+      return null;
+    }
+
+    const demoUsers = store.users.filter((u) => SYNTHETIC_DEMO_IDS.has(u.telegramId));
+    const fallbackDemo = demoUsers[1] || demoUsers[0] || store.users[0];
+    const found = requestedPreviewId
+      ? demoUsers.find((u) => u.telegramId === requestedPreviewId) || fallbackDemo
+      : fallbackDemo;
     return found ? { user: found, verifiedTelegram: false } : null;
   }
 
@@ -2654,12 +2928,14 @@ async function createServer(): Promise<void> {
       },
       previewUsers: verifiedTelegram
         ? []
-        : store.users.map((u) => ({
-            telegramId: u.telegramId,
-            username: u.username,
-            role: u.role,
-            activeSubscription: hasActiveSubscription(u),
-          })),
+        : store.users
+            .filter((u) => SYNTHETIC_DEMO_IDS.has(u.telegramId))
+            .map((u) => ({
+              telegramId: u.telegramId,
+              username: u.username,
+              role: u.role,
+              activeSubscription: hasActiveSubscription(u),
+            })),
       adminUsers: isAdmin
         ? store.users.slice(0, 50).map((u) => ({
             telegramId: u.telegramId,
@@ -2725,8 +3001,8 @@ async function createServer(): Promise<void> {
         minTon:
           body.minTon === null
             ? null
-            : typeof body.minTon === 'number' && body.minTon >= 1
-              ? Math.floor(body.minTon)
+            : typeof body.minTon === 'number' && Number.isFinite(body.minTon) && body.minTon >= 1
+              ? clampInt(body.minTon, 1, 10000, current.minTon ?? store.settings.minTon)
               : current.minTon,
         wordsOnly:
           body.wordsOnly === null
@@ -2972,12 +3248,17 @@ async function createServer(): Promise<void> {
       res.status(401).json({ error: 'Неверная подпись Telegram WebApp' });
       return;
     }
-    const code = ((req.body as { code?: string })?.code || '').trim();
+    const rawCode = (req.body as { code?: string })?.code || '';
+    const cleanedCode = sanitizeAccessKeyCode(rawCode);
+    if (!cleanedCode) {
+      res.status(400).json({ error: 'Ключ должен содержать от 3 до 40 символов (A-Z, 0-9, -, _)' });
+      return;
+    }
     const result = processBotInput(store, {
       telegramId: resolved.user.telegramId,
       username: resolved.user.username,
       firstName: resolved.user.firstName,
-      text: `/activate ${code}`,
+      text: `/activate ${cleanedCode}`,
       adminIds: ADMIN_IDS,
     });
     store = result.store;
@@ -3074,16 +3355,13 @@ async function createServer(): Promise<void> {
       days?: number;
       planName?: string;
     };
-    const days =
-      typeof body.days === 'number' && body.days > 0
-        ? Math.floor(body.days)
-        : 7;
+    const days = clampInt(body.days, 1, 36500, 7);
     const outcome = grantFreeAccessByTarget(
       store,
       body.target || '',
       days,
       new Date(),
-      body.planName,
+      body.planName?.trim().slice(0, 80),
     );
     if (outcome.error || !outcome.user) {
       res.status(400).json({ error: outcome.error || 'Не удалось выдать подписку' });
@@ -3150,14 +3428,8 @@ async function createServer(): Promise<void> {
       maxUses?: number;
       tariffName?: string;
     };
-    const days =
-      typeof body.durationDays === 'number' && body.durationDays > 0
-        ? Math.floor(body.durationDays)
-        : 7;
-    const maxUses =
-      typeof body.maxUses === 'number' && body.maxUses > 0
-        ? Math.floor(body.maxUses)
-        : 1;
+    const days = clampInt(body.durationDays, 1, 36500, 7);
+    const maxUses = clampInt(body.maxUses, 1, 10_000, 1);
     const code = `PACK-${days}D-${Math.random()
       .toString(36)
       .slice(2, 7)
@@ -3167,7 +3439,7 @@ async function createServer(): Promise<void> {
       code,
       tariffId: 'custom',
       tariffName:
-        body.tariffName?.trim() ||
+        body.tariffName?.trim().slice(0, 80) ||
         (days >= 3650 ? 'Безлимит (навсегда)' : `Ключ · ${days} дн.`),
       durationDays: days,
       maxUses,
@@ -3360,13 +3632,18 @@ async function createServer(): Promise<void> {
       return;
     }
     const body = req.body as { invoiceId?: string; forceSimulatedPaid?: boolean };
-    if (!body.invoiceId) {
+    if (!body.invoiceId || !String(body.invoiceId).trim()) {
       res.status(400).json({ error: 'Не указан ID счёта' });
       return;
     }
-    const verified = await verifyAndFulfillCryptoInvoice(body.invoiceId, {
+    const verified = await verifyAndFulfillCryptoInvoice(String(body.invoiceId).trim(), {
       forceSimulatedPaid: Boolean(body.forceSimulatedPaid),
+      expectedTelegramId: resolved.user.telegramId,
     });
+    if (verified.status === 'forbidden') {
+      res.status(403).json({ error: 'Счёт принадлежит другому пользователю' });
+      return;
+    }
     const updatedUser =
       store.users.find((u) => u.telegramId === resolved.user.telegramId) ||
       resolved.user;
@@ -3441,15 +3718,7 @@ async function createServer(): Promise<void> {
       const rawBody =
         (req as express.Request & { rawBody?: Buffer }).rawBody ||
         Buffer.from(JSON.stringify(req.body || {}));
-      const secret = crypto
-        .createHash('sha256')
-        .update(CRYPTOBOT_TOKEN)
-        .digest();
-      const expected = crypto
-        .createHmac('sha256', secret)
-        .update(rawBody)
-        .digest('hex');
-      if (!signature || signature !== expected) {
+      if (!verifyCryptoBotSignature(rawBody, signature, CRYPTOBOT_TOKEN)) {
         res.status(401).json({ error: 'Invalid CryptoBot signature' });
         return;
       }
@@ -3490,7 +3759,7 @@ async function createServer(): Promise<void> {
   app.post('/api/telegram/webhook', async (req, res) => {
     if (WEBHOOK_SECRET) {
       const headerSecret = req.header('x-telegram-bot-api-secret-token');
-      if (headerSecret !== WEBHOOK_SECRET) {
+      if (!timingSafeCompareStrings(headerSecret, WEBHOOK_SECRET)) {
         res.status(401).json({ error: 'Unauthorized webhook' });
         return;
       }
@@ -3503,6 +3772,30 @@ async function createServer(): Promise<void> {
       res.status(500).json({ ok: false });
     }
   });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API маршрут не найден' });
+  });
+
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      console.error('Unhandled express error:', err);
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      if (req.path.startsWith('/api')) {
+        res.status(500).json({ error: 'Внутренняя ошибка сервера' });
+        return;
+      }
+      res.status(500).send('Internal Server Error');
+    },
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await import('vite');

@@ -42,7 +42,8 @@ export function MiniAppHeader({
   onToggleLanguage,
   onToggleTheme,
 }: MiniAppHeaderProps) {
-  const { isDark, cardCls, mutedCls, inputCls, subBtnCls, accentHex } = tokens;
+  const { isDark, cardCls, mutedCls, inputCls, subBtnCls, accentTextCls, accentHex } =
+    tokens;
   const avatarInitials = displayFullName.slice(0, 2).toUpperCase();
   const prefersReduced = useReducedMotion();
 
@@ -51,10 +52,10 @@ export function MiniAppHeader({
       {/* Compact Preview switcher outside Telegram */}
       {!state.verifiedTelegram && (
         <div
-          className={`px-3.5 py-1.5 flex items-center justify-between gap-2 text-xs rounded-[18px] border backdrop-blur-2xl ${
+          className={`px-3 py-1.5 flex items-center justify-between gap-2 text-xs rounded-[18px] border ${
             isDark
               ? 'bg-white/[0.05] border-white/[0.12]'
-              : 'bg-white/60 border-white/80 shadow-[0_6px_18px_rgba(18,28,64,0.05)]'
+              : 'bg-white/70 border-white/90 shadow-[0_4px_14px_rgba(18,28,64,0.05)]'
           }`}
         >
           {onExitPreview ? (
@@ -64,13 +65,13 @@ export function MiniAppHeader({
                 triggerTelegramHaptic('light');
                 onExitPreview();
               }}
-              className="ios-btn inline-flex items-center gap-1.5 font-semibold px-2.5 min-h-[36px] text-[#536DFF] whitespace-nowrap"
+              className={`ios-btn inline-flex items-center gap-1.5 font-semibold px-2.5 min-h-[44px] whitespace-nowrap ${accentTextCls}`}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               {copy.panelBack}
             </button>
           ) : (
-            <span className={`font-medium text-[11px] ${mutedCls}`}>
+            <span className={`font-medium text-xs px-1 ${mutedCls}`}>
               {copy.previewLabel}
             </span>
           )}
@@ -82,7 +83,7 @@ export function MiniAppHeader({
               id="miniapp-preview-user"
               value={previewUserId}
               onChange={(e) => onChangePreviewUser(e.target.value)}
-              className={`ios-btn text-xs px-2.5 min-h-[34px] border max-w-[205px] ${inputCls}`}
+              className={`ios-btn text-xs px-3 min-h-[44px] border max-w-[195px] ${inputCls}`}
             >
               {state.previewUsers.map((u) => (
                 <option key={u.telegramId} value={u.telegramId}>
@@ -102,24 +103,24 @@ export function MiniAppHeader({
 
       {/* Sculptural Liquid Glass Top Capsule */}
       <header
-        className={`relative overflow-hidden px-3.5 py-2.5 sm:px-5 sm:py-3 flex items-center justify-between gap-2.5 ${cardCls}`}
+        className={`relative overflow-hidden px-3 py-2 sm:px-5 sm:py-3 flex items-center justify-between gap-2 ${cardCls}`}
       >
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/60 to-transparent opacity-70"
         />
 
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <div className="relative shrink-0">
             {avatarUrl ? (
               <img
                 src={avatarUrl}
                 alt={displayFullName}
-                className="w-10 h-10 sm:w-11 sm:h-11 rounded-full object-cover ring-1 ring-white/35"
+                className="w-9 h-9 sm:w-11 sm:h-11 rounded-full object-cover ring-1 ring-white/35"
               />
             ) : (
               <div
-                className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center text-xs font-bold text-white shadow-[0_6px_18px_rgba(83,109,255,0.35),inset_0_1px_0_rgba(255,255,255,0.45)]"
+                className="w-9 h-9 sm:w-11 sm:h-11 rounded-full flex items-center justify-center text-xs font-bold text-white shadow-[0_6px_16px_rgba(83,109,255,0.32),inset_0_1px_0_rgba(255,255,255,0.45)]"
                 style={{
                   background: `linear-gradient(135deg, ${accentHex}, #8B75FF)`,
                 }}
@@ -129,7 +130,7 @@ export function MiniAppHeader({
             )}
           </div>
 
-          <div className="min-w-[84px]">
+          <div className="min-w-0">
             <div className={`text-[11px] font-medium truncate ${mutedCls}`}>
               {greeting}
             </div>
@@ -139,7 +140,7 @@ export function MiniAppHeader({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button
             type="button"
             data-testid="miniapp-notifications-toggle"
@@ -148,11 +149,11 @@ export function MiniAppHeader({
               onOpenNotifications();
             }}
             aria-label={copy.notificationsTitle}
-            className={`ios-pill ios-btn inline-flex items-center justify-center min-w-[40px] h-10 md:h-11 px-2.5 gap-1.5 text-[11px] font-semibold ${subBtnCls}`}
+            className={`ios-pill ios-btn inline-flex items-center justify-center min-w-[44px] h-11 px-2.5 gap-1 text-xs font-semibold ${subBtnCls}`}
           >
             <Bell className="w-4 h-4 shrink-0" />
             {alertCount > 0 && (
-              <span className="font-mono text-[11px] font-bold tabular-nums text-[#536DFF]">
+              <span className={`font-mono text-[11px] font-bold tabular-nums ${accentTextCls}`}>
                 {alertCount}
               </span>
             )}
@@ -166,7 +167,7 @@ export function MiniAppHeader({
               onOpenSpotlight();
             }}
             aria-label="Spotlight Search"
-            className={`ios-pill ios-btn inline-flex items-center justify-center w-10 h-10 md:w-auto md:h-11 md:px-3.5 gap-1.5 text-[11px] font-semibold ${subBtnCls}`}
+            className={`ios-pill ios-btn inline-flex items-center justify-center min-w-[44px] w-11 h-11 md:w-auto md:px-3.5 gap-1.5 text-xs font-semibold ${subBtnCls}`}
           >
             <Search className="w-4 h-4 shrink-0" />
             <kbd
@@ -182,7 +183,7 @@ export function MiniAppHeader({
             data-testid="miniapp-lang-toggle"
             onClick={onToggleLanguage}
             aria-label="Switch RU / EN"
-            className={`ios-pill ios-btn inline-flex items-center justify-center gap-1.5 px-2.5 md:px-3 h-10 md:h-11 text-[11px] font-semibold ${subBtnCls}`}
+            className={`ios-pill ios-btn inline-flex items-center justify-center min-w-[44px] gap-1.5 px-2.5 md:px-3 h-11 text-[11px] font-semibold ${subBtnCls}`}
           >
             <Globe className="hidden md:block w-3.5 h-3.5" />
             {lang.toUpperCase()}
@@ -193,7 +194,7 @@ export function MiniAppHeader({
             data-testid="miniapp-theme-toggle"
             onClick={onToggleTheme}
             aria-label={isDark ? copy.themeLight : copy.themeDark}
-            className={`ios-pill ios-btn inline-flex items-center justify-center w-10 h-10 md:w-auto md:h-11 md:px-3.5 gap-1.5 text-[11px] font-semibold ${subBtnCls}`}
+            className={`ios-pill ios-btn inline-flex items-center justify-center min-w-[44px] w-11 h-11 md:w-auto md:px-3.5 gap-1.5 text-xs font-semibold ${subBtnCls}`}
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
@@ -201,7 +202,7 @@ export function MiniAppHeader({
                 initial={
                   prefersReduced
                     ? { opacity: 0 }
-                    : { opacity: 0, rotate: -45, scale: 0.7 }
+                    : { opacity: 0, rotate: -40, scale: 0.75 }
                 }
                 animate={
                   prefersReduced
@@ -211,15 +212,15 @@ export function MiniAppHeader({
                 exit={
                   prefersReduced
                     ? { opacity: 0 }
-                    : { opacity: 0, rotate: 45, scale: 0.7 }
+                    : { opacity: 0, rotate: 40, scale: 0.75 }
                 }
-                transition={{ duration: 0.2, ease: MP_EASE }}
+                transition={{ duration: 0.18, ease: MP_EASE }}
                 className="inline-flex items-center justify-center"
               >
                 {isDark ? (
                   <Sun className="w-4 h-4 text-[#F5D98C]" />
                 ) : (
-                  <Moon className="w-4 h-4 text-[#435BFF]" />
+                  <Moon className="w-4 h-4 text-[#3447DB]" />
                 )}
               </motion.span>
             </AnimatePresence>

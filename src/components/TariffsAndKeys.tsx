@@ -1,18 +1,25 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, Copy, KeyRound, Plus, Trash2 } from 'lucide-react';
 import {
   deleteAccessKey,
   deleteTariff,
+  extractApiErrorMessage,
   generateAccessKey,
   saveTariff,
   toggleAccessKey,
 } from '../api';
 import type { BotStoreData } from '../bot/types';
+import { useToast } from './ui/ToastProvider';
 import {
   BorderBeam,
   MagneticActionButton,
   SpotlightSurface,
 } from './ui/motionPrimitives';
+import {
+  validateIntRange,
+  validateKeyActivationInput,
+  validatePositiveNumberRange,
+} from '../utils/reliability';
 
 interface Props {
   store: BotStoreData;
@@ -20,6 +27,7 @@ interface Props {
 }
 
 export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
+  const { showToast } = useToast();
   const [planName, setPlanName] = useState('');
   const [planAudience, setPlanAudience] = useState('');
   const [planDays, setPlanDays] = useState('7');
@@ -34,58 +42,271 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
   const [keyMaxUses, setKeyMaxUses] = useState('1');
   const [customCode, setCustomCode] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [tariffError, setTariffError] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const [busyTariffForm, setBusyTariffForm] = useState(false);
+  const [busyKeyForm, setBusyKeyForm] = useState(false);
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const lockRef = useRef<Set<string>>(new Set());
+
+  const acquireLock = (key: string): boolean => {
+    if (lockRef.current.has(key)) return false;
+    lockRef.current.add(key);
+    setPendingIds((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    return true;
+  };
+
+  const releaseLock = (key: string) => {
+    lockRef.current.delete(key);
+    setPendingIds((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  };
 
   const handleAddTariff = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    if (!planName.trim()) {
-      setError('Укажите название тарифа.');
+    if (!acquireLock('tariff:create')) return;
+    setTariffError(null);
+
+    const trimmedName = planName.trim();
+    if (!trimmedName || trimmedName.length > 60) {
+      releaseLock('tariff:create');
+      const msg = 'Укажите название тарифа (от 1 до 60 символов).';
+      setTariffError(msg);
+      showToast(msg, { kind: 'error' });
       return;
     }
+
+    const daysCheck = validateIntRange(planDays, 1, 36500, 'Срок (дней)');
+    if (!daysCheck.ok || daysCheck.value === undefined) {
+      releaseLock('tariff:create');
+      const msg = daysCheck.error || 'Некорректный срок';
+      setTariffError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+
+    const starsCheck = validateIntRange(planStars, 1, 1_000_000, 'Цена Stars');
+    if (!starsCheck.ok || starsCheck.value === undefined) {
+      releaseLock('tariff:create');
+      const msg = starsCheck.error || 'Некорректная цена Stars';
+      setTariffError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+
+    let usdtVal: number | undefined;
+    if (planUsdt.trim()) {
+      const usdtCheck = validatePositiveNumberRange(planUsdt, 0.1, 1_000_000, 'Цена USDT');
+      if (!usdtCheck.ok || usdtCheck.value === undefined) {
+        releaseLock('tariff:create');
+        const msg = usdtCheck.error || 'Некорректная цена USDT';
+        setTariffError(msg);
+        showToast(msg, { kind: 'error' });
+        return;
+      }
+      usdtVal = usdtCheck.value;
+    }
+
+    const rubCheck = validateIntRange(planRub, 1, 10_000_000, 'Цена ₽');
+    if (!rubCheck.ok || rubCheck.value === undefined) {
+      releaseLock('tariff:create');
+      const msg = rubCheck.error || 'Некорректная цена в рублях';
+      setTariffError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+
+    setBusyTariffForm(true);
     try {
-      const parsedUsdt = Number(planUsdt.replace(',', '.'));
       const res = await saveTariff({
-        name: planName.trim(),
+        name: trimmedName,
         audience: planAudience.trim() || 'Полный доступ к /find',
-        durationDays: Number(planDays) || 7,
-        starsPrice: Number(planStars) || 100,
-        usdtPrice: parsedUsdt > 0 ? parsedUsdt : undefined,
-        rubPrice: Number(planRub) || 200,
+        durationDays: daysCheck.value,
+        starsPrice: starsCheck.value,
+        usdtPrice: usdtVal,
+        rubPrice: rubCheck.value,
         active: true,
       });
       onStoreUpdate(res.store);
       setPlanName('');
       setPlanAudience('');
+      showToast(`Тариф «${trimmedName}» создан`, { kind: 'success' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка создания тарифа');
+      const msg = extractApiErrorMessage(err, 'Ошибка создания тарифа');
+      setTariffError(msg);
+      showToast(msg, { kind: 'error' });
+    } finally {
+      releaseLock('tariff:create');
+      setBusyTariffForm(false);
     }
   };
 
   const handleToggleTariffActive = async (id: string) => {
+    const key = `tariff-toggle:${id}`;
+    if (!acquireLock(key)) return;
     const target = store.tariffs.find((t) => t.id === id);
-    if (!target) return;
-    const res = await saveTariff({ ...target, active: !target.active });
-    onStoreUpdate(res.store);
+    if (!target) {
+      releaseLock(key);
+      return;
+    }
+    const snapshot = store;
+    const nextActive = !target.active;
+    onStoreUpdate({
+      ...store,
+      tariffs: store.tariffs.map((t) =>
+        t.id === id ? { ...t, active: nextActive } : t,
+      ),
+    });
+    try {
+      const res = await saveTariff({ ...target, active: nextActive });
+      onStoreUpdate(res.store);
+      showToast(
+        nextActive ? `Тариф «${target.name}» включён` : `Тариф «${target.name}» приостановлен`,
+        { kind: 'info' },
+      );
+    } catch (err) {
+      onStoreUpdate(snapshot);
+      showToast(extractApiErrorMessage(err, 'Не удалось обновить тариф'), { kind: 'error' });
+    } finally {
+      releaseLock(key);
+    }
+  };
+
+  const handleDeleteTariff = async (id: string, name: string) => {
+    const key = `tariff-del:${id}`;
+    if (!acquireLock(key)) return;
+    const snapshot = store;
+    onStoreUpdate({
+      ...store,
+      tariffs: store.tariffs.filter((t) => t.id !== id),
+    });
+    try {
+      const res = await deleteTariff(id);
+      onStoreUpdate(res.store);
+      showToast(`Тариф «${name}» удалён`, { kind: 'info' });
+    } catch (err) {
+      onStoreUpdate(snapshot);
+      showToast(extractApiErrorMessage(err, 'Не удалось удалить тариф'), { kind: 'error' });
+    } finally {
+      releaseLock(key);
+    }
   };
 
   const handleGenerateKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    if (!acquireLock('key:create')) return;
+    setKeyError(null);
+
+    let customDaysVal: number | undefined;
+    if (keyTariffId === 'custom') {
+      const daysCheck = validateIntRange(keyCustomDays, 1, 36500, 'Срок (дней)');
+      if (!daysCheck.ok || daysCheck.value === undefined) {
+        releaseLock('key:create');
+        const msg = daysCheck.error || 'Некорректный срок ключа';
+        setKeyError(msg);
+        showToast(msg, { kind: 'error' });
+        return;
+      }
+      customDaysVal = daysCheck.value;
+    }
+
+    const usesCheck = validateIntRange(keyMaxUses, 1, 10_000, 'Активаций');
+    if (!usesCheck.ok || usesCheck.value === undefined) {
+      releaseLock('key:create');
+      const msg = usesCheck.error || 'Некорректное число активаций';
+      setKeyError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+
+    let cleanedCode: string | undefined;
+    if (customCode.trim()) {
+      const codeCheck = validateKeyActivationInput(customCode);
+      if (!codeCheck.ok || !codeCheck.value) {
+        releaseLock('key:create');
+        const msg = codeCheck.error || 'Некорректный формат кода';
+        setKeyError(msg);
+        showToast(msg, { kind: 'error' });
+        return;
+      }
+      cleanedCode = codeCheck.value;
+    }
+
+    setBusyKeyForm(true);
     try {
       const res = await generateAccessKey({
         tariffId: keyTariffId,
-        durationDays:
-          keyTariffId === 'custom'
-            ? Math.max(1, Number(keyCustomDays) || 7)
-            : undefined,
-        maxUses: Number(keyMaxUses) || 1,
-        customCode: customCode.trim() || undefined,
+        durationDays: customDaysVal,
+        maxUses: usesCheck.value,
+        customCode: cleanedCode,
       });
       onStoreUpdate(res.store);
       setCustomCode('');
+      showToast('Ключ доступа создан', { kind: 'success' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка создания ключа');
+      const msg = extractApiErrorMessage(err, 'Ошибка создания ключа');
+      setKeyError(msg);
+      showToast(msg, { kind: 'error' });
+    } finally {
+      releaseLock('key:create');
+      setBusyKeyForm(false);
+    }
+  };
+
+  const handleToggleKey = async (id: string) => {
+    const key = `key-toggle:${id}`;
+    if (!acquireLock(key)) return;
+    const target = store.keys.find((k) => k.id === id);
+    if (!target) {
+      releaseLock(key);
+      return;
+    }
+    const snapshot = store;
+    const nextActive = !target.active;
+    onStoreUpdate({
+      ...store,
+      keys: store.keys.map((k) => (k.id === id ? { ...k, active: nextActive } : k)),
+    });
+    try {
+      const res = await toggleAccessKey(id);
+      onStoreUpdate(res.store);
+      showToast(
+        nextActive ? `Ключ ${target.code} включён` : `Ключ ${target.code} отключён`,
+        { kind: 'info' },
+      );
+    } catch (err) {
+      onStoreUpdate(snapshot);
+      showToast(extractApiErrorMessage(err, 'Не удалось обновить ключ'), { kind: 'error' });
+    } finally {
+      releaseLock(key);
+    }
+  };
+
+  const handleDeleteKey = async (id: string, code: string) => {
+    const key = `key-del:${id}`;
+    if (!acquireLock(key)) return;
+    const snapshot = store;
+    onStoreUpdate({
+      ...store,
+      keys: store.keys.filter((k) => k.id !== id),
+    });
+    try {
+      const res = await deleteAccessKey(id);
+      onStoreUpdate(res.store);
+      showToast(`Ключ ${code} удалён`, { kind: 'info' });
+    } catch (err) {
+      onStoreUpdate(snapshot);
+      showToast(extractApiErrorMessage(err, 'Не удалось удалить ключ'), { kind: 'error' });
+    } finally {
+      releaseLock(key);
     }
   };
 
@@ -94,8 +315,9 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
       await navigator.clipboard.writeText(code);
       setCopiedId(id);
       window.setTimeout(() => setCopiedId(null), 1500);
+      showToast(`Ключ ${code} скопирован`, { kind: 'success' });
     } catch {
-      // Clipboard fallback ignored in restricted contexts
+      showToast('Не удалось скопировать ключ', { kind: 'error' });
     }
   };
 
@@ -167,20 +389,18 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                 <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2">
                   <button
                     type="button"
+                    disabled={pendingIds.has(`tariff-toggle:${tariff.id}`)}
                     onClick={() => void handleToggleTariffActive(tariff.id)}
-                    className="text-xs font-semibold text-[#435BFF] dark:text-[#8E9FFF] hover:underline whitespace-nowrap"
+                    className="min-h-[36px] text-xs font-semibold text-[#435BFF] dark:text-[#8E9FFF] hover:underline whitespace-nowrap disabled:opacity-40"
                   >
                     {tariff.active ? 'Приостановить' : 'Включить'}
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      void deleteTariff(tariff.id).then((r) =>
-                        onStoreUpdate(r.store),
-                      )
-                    }
+                    disabled={pendingIds.has(`tariff-del:${tariff.id}`)}
+                    onClick={() => void handleDeleteTariff(tariff.id, tariff.name)}
                     aria-label={`Удалить тариф ${tariff.name}`}
-                    className="p-1.5 text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[10px] hover:bg-rose-500/10 transition-colors"
+                    className="w-10 h-10 flex items-center justify-center text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[12px] hover:bg-rose-500/10 transition-colors disabled:opacity-40"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -294,13 +514,19 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
           <div className="col-span-2 md:col-span-2">
             <MagneticActionButton
               type="submit"
-              className="mp-btn-primary w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-[14px] whitespace-nowrap"
+              disabled={busyTariffForm}
+              className="mp-btn-primary w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-[14px] whitespace-nowrap disabled:opacity-60"
             >
               <Plus className="w-4 h-4" />
-              Добавить
+              {busyTariffForm ? 'Создаю…' : 'Добавить'}
             </MagneticActionButton>
           </div>
         </form>
+        {tariffError && (
+          <p role="alert" className="mt-3 text-xs font-semibold text-rose-600 dark:text-rose-400">
+            {tariffError}
+          </p>
+        )}
       </section>
 
       {/* Access Keys generator & list */}
@@ -393,17 +619,18 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
             <div className="md:col-span-2">
               <MagneticActionButton
                 type="submit"
-                className="mp-btn-primary w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-[14px] whitespace-nowrap"
+                disabled={busyKeyForm}
+                className="mp-btn-primary w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-[14px] whitespace-nowrap disabled:opacity-60"
               >
                 <KeyRound className="w-4 h-4" />
-                Создать ключ
+                {busyKeyForm ? 'Создаю…' : 'Создать ключ'}
               </MagneticActionButton>
             </div>
           </form>
 
-          {error && (
+          {keyError && (
             <p role="alert" className="mt-3 text-xs font-semibold text-rose-600 dark:text-rose-400">
-              {error}
+              {keyError}
             </p>
           )}
         </div>
@@ -421,12 +648,12 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                     type="button"
                     onClick={() => void copyCode(k.id, k.code)}
                     aria-label={`Скопировать ключ ${k.code}`}
-                    className="min-w-[34px] min-h-[34px] flex items-center justify-center text-[#6E6E73] dark:text-white/50 hover:text-[#111113] dark:hover:text-white rounded shrink-0"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#6E6E73] dark:text-white/50 hover:text-[#111113] dark:hover:text-white rounded-[12px] shrink-0"
                   >
                     {copiedId === k.id ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                     ) : (
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-4 h-4" />
                     )}
                   </button>
                 </div>
@@ -446,20 +673,18 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
               <div className="flex items-center gap-2 pt-0.5">
                 <button
                   type="button"
-                  onClick={() =>
-                    void toggleAccessKey(k.id).then((r) => onStoreUpdate(r.store))
-                  }
-                  className="ios-btn mp-btn-secondary px-3 min-h-[36px] text-xs font-semibold rounded-[12px]"
+                  disabled={pendingIds.has(`key-toggle:${k.id}`)}
+                  onClick={() => void handleToggleKey(k.id)}
+                  className="ios-btn mp-btn-secondary px-3.5 min-h-[44px] text-xs font-semibold rounded-[12px] disabled:opacity-40"
                 >
                   {k.active ? 'Отключить' : 'Включить'}
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    void deleteAccessKey(k.id).then((r) => onStoreUpdate(r.store))
-                  }
+                  disabled={pendingIds.has(`key-del:${k.id}`)}
+                  onClick={() => void handleDeleteKey(k.id, k.code)}
                   aria-label={`Удалить ключ ${k.code}`}
-                  className="ml-auto min-w-[36px] min-h-[36px] flex items-center justify-center text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[12px] hover:bg-rose-500/10"
+                  className="ml-auto w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[12px] hover:bg-rose-500/10 disabled:opacity-40"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -493,10 +718,10 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                         type="button"
                         onClick={() => void copyCode(k.id, k.code)}
                         aria-label={`Скопировать ключ ${k.code}`}
-                        className="p-1 text-[#6E6E73] dark:text-white/45 hover:text-[#111113] dark:hover:text-white rounded"
+                        className="p-1.5 text-[#6E6E73] dark:text-white/45 hover:text-[#111113] dark:hover:text-white rounded-[8px]"
                       >
                         {copiedId === k.id ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
@@ -524,24 +749,18 @@ export function TariffsAndKeys({ store, onStoreUpdate }: Props) {
                     <div className="inline-flex items-center gap-3">
                       <button
                         type="button"
-                        onClick={() =>
-                          void toggleAccessKey(k.id).then((r) =>
-                            onStoreUpdate(r.store),
-                          )
-                        }
-                        className="text-xs font-semibold text-[#435BFF] dark:text-[#8E9FFF] hover:underline whitespace-nowrap"
+                        disabled={pendingIds.has(`key-toggle:${k.id}`)}
+                        onClick={() => void handleToggleKey(k.id)}
+                        className="text-xs font-semibold text-[#435BFF] dark:text-[#8E9FFF] hover:underline whitespace-nowrap disabled:opacity-40"
                       >
                         {k.active ? 'Отключить' : 'Включить'}
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          void deleteAccessKey(k.id).then((r) =>
-                            onStoreUpdate(r.store),
-                          )
-                        }
+                        disabled={pendingIds.has(`key-del:${k.id}`)}
+                        onClick={() => void handleDeleteKey(k.id, k.code)}
                         aria-label={`Удалить ключ ${k.code}`}
-                        className="p-1.5 text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[10px] hover:bg-rose-500/10"
+                        className="p-1.5 text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[10px] hover:bg-rose-500/10 disabled:opacity-40"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useDeferredValue, useRef, useState } from 'react';
 import {
   Crosshair,
   Download,
@@ -15,17 +15,23 @@ import {
   checkPanelWatchlist,
   deletePackEntry,
   deleteSavedUsername,
+  extractApiErrorMessage,
   importPackBulk,
   lockUsernameCheck,
   removePanelWatchlist,
   skipUsernameCheck,
 } from '../api';
 import type { BotStoreData } from '../bot/types';
+import { useToast } from './ui/ToastProvider';
 import {
   AnimatedSegmentedControl,
   MagneticActionButton,
   SpotlightSurface,
 } from './ui/motionPrimitives';
+import {
+  validatePositiveNumberRange,
+  validateUsernameQuery,
+} from '../utils/reliability';
 
 interface Props {
   store: BotStoreData;
@@ -35,9 +41,11 @@ interface Props {
 type SubView = 'pack' | 'checks' | 'saved' | 'watchlist';
 
 export function PackManager({ store, onStoreUpdate }: Props) {
+  const { showToast } = useToast();
   const [subView, setSubView] = useState<SubView>('pack');
   const [watchInput, setWatchInput] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearch = useDeferredValue(searchTerm);
   const [username, setUsername] = useState('');
   const [category, setCategory] = useState('5-букв сочетание');
   const [note, setNote] = useState('');
@@ -47,9 +55,33 @@ export function PackManager({ store, onStoreUpdate }: Props) {
   const [bulkCategory, setBulkCategory] = useState('Импорт пачки');
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [watchError, setWatchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingKeys, setPendingKeys] = useState<Set<string>>(() => new Set());
+  const lockRef = useRef<Set<string>>(new Set());
 
-  const q = searchTerm.trim().toLowerCase();
+  const acquireLock = (key: string): boolean => {
+    if (lockRef.current.has(key)) return false;
+    lockRef.current.add(key);
+    setPendingKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    return true;
+  };
+
+  const releaseLock = (key: string) => {
+    lockRef.current.delete(key);
+    setPendingKeys((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  };
+
+  const q = deferredSearch.trim().toLowerCase();
 
   const filteredPack = store.pack.filter((item) => {
     if (!q) return true;
@@ -77,39 +109,67 @@ export function PackManager({ store, onStoreUpdate }: Props) {
 
   const handleAddSingle = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!acquireLock('pack:add')) return;
     setError(null);
     setStatusMsg(null);
-    if (!username.trim()) {
-      setError('Укажите @username для добавления в пачку.');
+
+    const validHandle = validateUsernameQuery(username);
+    if (!validHandle.ok || !validHandle.value) {
+      releaseLock('pack:add');
+      const msg = validHandle.error || 'Укажите корректный @username';
+      setError(msg);
+      showToast(msg, { kind: 'error' });
       return;
     }
+
+    let tonVal: number | null = null;
+    if (estimateTon.trim()) {
+      const tonCheck = validatePositiveNumberRange(estimateTon, 0, 1_000_000, 'Оценка TON');
+      if (!tonCheck.ok || tonCheck.value === undefined) {
+        releaseLock('pack:add');
+        const msg = tonCheck.error || 'Некорректная оценка TON';
+        setError(msg);
+        showToast(msg, { kind: 'error' });
+        return;
+      }
+      tonVal = tonCheck.value;
+    }
+
     setBusy(true);
     try {
-      const tonVal = estimateTon.trim() ? Number(estimateTon) : null;
       const res = await addPackEntry({
-        username: username.trim(),
+        username: `@${validHandle.value}`,
         category: category.trim() || 'Основная пачка',
         note: note.trim() || 'Добавлено вручную',
-        estimateTon: tonVal && Number.isFinite(tonVal) ? tonVal : null,
+        estimateTon: tonVal,
       });
       onStoreUpdate(res.store);
       setUsername('');
       setNote('');
       setEstimateTon('');
-      setStatusMsg('Юз добавлен в пачку.');
+      const okMsg = `@${validHandle.value} добавлен в пачку.`;
+      setStatusMsg(okMsg);
+      showToast(okMsg, { kind: 'success' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось добавить юз');
+      const msg = extractApiErrorMessage(err, 'Не удалось добавить юз');
+      setError(msg);
+      showToast(msg, { kind: 'error' });
     } finally {
+      releaseLock('pack:add');
       setBusy(false);
     }
   };
 
   const handleBulkImport = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!acquireLock('pack:bulk')) return;
     setError(null);
     setStatusMsg(null);
     if (!bulkText.trim()) {
-      setError('Вставьте список юзов или CSV-строки для импорта.');
+      releaseLock('pack:bulk');
+      const msg = 'Вставьте список юзов или CSV-строки для импорта.';
+      setError(msg);
+      showToast(msg, { kind: 'error' });
       return;
     }
     setBusy(true);
@@ -121,12 +181,171 @@ export function PackManager({ store, onStoreUpdate }: Props) {
       onStoreUpdate(res.store);
       setBulkText('');
       setShowBulk(false);
-      setStatusMsg(
-        `Импортировано: ${res.addedCount} (дублей пропущено: ${res.skippedDuplicates}).`,
-      );
+      const okMsg = `Импортировано: ${res.addedCount} (дублей пропущено: ${res.skippedDuplicates}).`;
+      setStatusMsg(okMsg);
+      showToast(okMsg, { kind: 'success' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка импорта');
+      const msg = extractApiErrorMessage(err, 'Ошибка импорта');
+      setError(msg);
+      showToast(msg, { kind: 'error' });
     } finally {
+      releaseLock('pack:bulk');
+      setBusy(false);
+    }
+  };
+
+  const handleDeletePack = async (id: string, displayValue: string) => {
+    const key = `del-pack:${id}`;
+    if (!acquireLock(key)) return;
+    const snapshot = store;
+    onStoreUpdate({
+      ...store,
+      pack: store.pack.filter((p) => p.id !== id),
+    });
+    try {
+      const r = await deletePackEntry(id);
+      onStoreUpdate(r.store);
+      showToast(`${displayValue} удалён из пачки`, { kind: 'info' });
+    } catch (err) {
+      onStoreUpdate(snapshot);
+      showToast(extractApiErrorMessage(err, 'Не удалось удалить юз'), { kind: 'error' });
+    } finally {
+      releaseLock(key);
+    }
+  };
+
+  const handleSkipCheck = async (targetUsername: string) => {
+    const key = `skip:${targetUsername}`;
+    if (!acquireLock(key)) return;
+    const snapshot = store;
+    onStoreUpdate({
+      ...store,
+      checks: store.checks.map((c) =>
+        c.username === targetUsername ? { ...c, skipped: true } : c,
+      ),
+    });
+    try {
+      const r = await skipUsernameCheck(targetUsername);
+      onStoreUpdate(r.store);
+      showToast(`@${targetUsername} пропущен`, { kind: 'info' });
+    } catch (err) {
+      onStoreUpdate(snapshot);
+      showToast(extractApiErrorMessage(err, 'Не удалось пропустить юзернейм'), { kind: 'error' });
+    } finally {
+      releaseLock(key);
+    }
+  };
+
+  const handleLockCheck = async (targetUsername: string) => {
+    const key = `lock:${targetUsername}`;
+    if (!acquireLock(key)) return;
+    const snapshot = store;
+    onStoreUpdate({
+      ...store,
+      checks: store.checks.map((c) =>
+        c.username === targetUsername ? { ...c, status: 'locked', skipped: true } : c,
+      ),
+    });
+    try {
+      const r = await lockUsernameCheck(targetUsername);
+      onStoreUpdate(r.store);
+      showToast(`@${targetUsername} добавлен в блок-лист`, { kind: 'info' });
+    } catch (err) {
+      onStoreUpdate(snapshot);
+      showToast(extractApiErrorMessage(err, 'Не удалось заблокировать юзернейм'), { kind: 'error' });
+    } finally {
+      releaseLock(key);
+    }
+  };
+
+  const handleDeleteSaved = async (targetUsername: string) => {
+    const key = `del-saved:${targetUsername}`;
+    if (!acquireLock(key)) return;
+    const snapshot = store;
+    onStoreUpdate({
+      ...store,
+      saved: store.saved.filter((s) => s.username !== targetUsername),
+    });
+    try {
+      const r = await deleteSavedUsername(targetUsername);
+      onStoreUpdate(r.store);
+      showToast(`@${targetUsername} удалён из сохранённых`, { kind: 'info' });
+    } catch (err) {
+      onStoreUpdate(snapshot);
+      showToast(extractApiErrorMessage(err, 'Не удалось удалить из сохранённых'), { kind: 'error' });
+    } finally {
+      releaseLock(key);
+    }
+  };
+
+  const handleRemoveWatch = async (targetUsername: string) => {
+    const key = `del-watch:${targetUsername}`;
+    if (!acquireLock(key)) return;
+    const snapshot = store;
+    onStoreUpdate({
+      ...store,
+      watchlist: (store.watchlist ?? []).filter((w) => w.username !== targetUsername),
+    });
+    try {
+      const r = await removePanelWatchlist(targetUsername);
+      onStoreUpdate(r.store);
+      showToast(`@${targetUsername} убран из снайпера`, { kind: 'info' });
+    } catch (err) {
+      onStoreUpdate(snapshot);
+      showToast(extractApiErrorMessage(err, 'Не удалось удалить из снайпера'), { kind: 'error' });
+    } finally {
+      releaseLock(key);
+    }
+  };
+
+  const handleCheckWatchlistNow = async () => {
+    if (!acquireLock('watch:checkall')) return;
+    setBusy(true);
+    setWatchError(null);
+    setStatusMsg(null);
+    try {
+      const r = await checkPanelWatchlist();
+      onStoreUpdate(r.store);
+      const msg = `Проверено: ${r.checkedCount}, уведомлений: ${r.alertsCount}.`;
+      setStatusMsg(msg);
+      showToast(msg, { kind: 'success' });
+    } catch (err) {
+      const msg = extractApiErrorMessage(err, 'Ошибка проверки снайпера');
+      setWatchError(msg);
+      showToast(msg, { kind: 'error' });
+    } finally {
+      releaseLock('watch:checkall');
+      setBusy(false);
+    }
+  };
+
+  const handleAddWatchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!acquireLock('watch:add')) return;
+    setWatchError(null);
+    setStatusMsg(null);
+    const validHandle = validateUsernameQuery(watchInput);
+    if (!validHandle.ok || !validHandle.value) {
+      releaseLock('watch:add');
+      const msg = validHandle.error || 'Укажите 5-буквенный @username';
+      setWatchError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await addPanelWatchlist(`@${validHandle.value}`);
+      onStoreUpdate(r.store);
+      setWatchInput('');
+      const msg = `@${r.entry.username} добавлен в снайпер.`;
+      setStatusMsg(msg);
+      showToast(msg, { kind: 'success' });
+    } catch (err) {
+      const msg = extractApiErrorMessage(err, 'Ошибка добавления в снайпер');
+      setWatchError(msg);
+      showToast(msg, { kind: 'error' });
+    } finally {
+      releaseLock('watch:add');
       setBusy(false);
     }
   };
@@ -142,7 +361,7 @@ export function PackManager({ store, onStoreUpdate }: Props) {
     if (status === 'free')
       return { text: 'Свободен', cls: 'text-emerald-700 dark:text-emerald-400 font-semibold' };
     if (status === 'fragment')
-      return { text: 'Fragment', cls: 'text-amber-600 dark:text-amber-300 font-semibold' };
+      return { text: 'Fragment', cls: 'text-amber-700 dark:text-amber-300 font-semibold' };
     return { text: 'Занят', cls: 'text-[#6E6E73] dark:text-white/55' };
   };
 
@@ -196,13 +415,13 @@ export function PackManager({ store, onStoreUpdate }: Props) {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Фильтр по юзу…"
-              className="mp-panel-input w-full min-h-[40px] text-base sm:text-sm pl-9 pr-3 py-1.5"
+              className="mp-panel-input w-full min-h-[44px] text-base sm:text-sm pl-9 pr-3 py-2"
             />
           </div>
           <a
             href="/api/export/pack"
             download="gems-pack.txt"
-            className="ios-btn mp-btn-secondary inline-flex items-center gap-1.5 px-3 min-h-[40px] text-xs font-semibold rounded-[14px] whitespace-nowrap shrink-0"
+            className="ios-btn mp-btn-secondary inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold rounded-[14px] whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
             Экспорт .txt
@@ -227,7 +446,7 @@ export function PackManager({ store, onStoreUpdate }: Props) {
               <button
                 type="button"
                 onClick={() => setShowBulk((v) => !v)}
-                className="ios-btn mp-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-semibold rounded-[12px] whitespace-nowrap shrink-0"
+                className="ios-btn mp-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-xs font-semibold rounded-[12px] whitespace-nowrap shrink-0"
               >
                 <Upload className="w-3.5 h-3.5" />
                 {showBulk ? 'Скрыть массовый импорт' : 'Массовый импорт / CSV'}
@@ -251,7 +470,7 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="@belto"
-                  className="mp-panel-input w-full text-sm px-3 py-2 min-h-[40px]"
+                  className="mp-panel-input w-full text-base sm:text-sm px-3 py-2 min-h-[44px]"
                 />
               </div>
 
@@ -268,7 +487,7 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
                   placeholder="5-букв гем"
-                  className="mp-panel-input w-full text-sm px-3 py-2 min-h-[40px]"
+                  className="mp-panel-input w-full text-base sm:text-sm px-3 py-2 min-h-[44px]"
                 />
               </div>
 
@@ -286,7 +505,7 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                   value={estimateTon}
                   onChange={(e) => setEstimateTon(e.target.value)}
                   placeholder="14"
-                  className="mp-panel-input w-full text-sm px-3 py-2 min-h-[40px] tabular-nums"
+                  className="mp-panel-input w-full text-base sm:text-sm px-3 py-2 min-h-[44px] tabular-nums"
                 />
               </div>
 
@@ -303,7 +522,7 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Комментарий в выдаче"
-                  className="mp-panel-input w-full text-sm px-3 py-2 min-h-[40px]"
+                  className="mp-panel-input w-full text-base sm:text-sm px-3 py-2 min-h-[44px]"
                 />
               </div>
 
@@ -311,7 +530,7 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                 <MagneticActionButton
                   type="submit"
                   disabled={busy}
-                  className="mp-btn-primary w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[40px] text-sm font-semibold rounded-[14px] whitespace-nowrap"
+                  className="mp-btn-primary w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] text-sm font-semibold rounded-[14px] whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
                   Добавить
@@ -409,13 +628,10 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        void deletePackEntry(entry.id).then((r) =>
-                          onStoreUpdate(r.store),
-                        )
-                      }
+                      disabled={pendingKeys.has(`del-pack:${entry.id}`)}
+                      onClick={() => void handleDeletePack(entry.id, entry.displayValue)}
                       aria-label={`Удалить ${entry.displayValue}`}
-                      className="min-w-[40px] min-h-[40px] flex items-center justify-center text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[12px] hover:bg-rose-500/10 shrink-0 transition-colors"
+                      className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[12px] hover:bg-rose-500/10 shrink-0 transition-colors disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -470,13 +686,10 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                         <td className="py-3 px-5 text-right">
                           <button
                             type="button"
-                            onClick={() =>
-                              void deletePackEntry(entry.id).then((r) =>
-                                onStoreUpdate(r.store),
-                              )
-                            }
+                            disabled={pendingKeys.has(`del-pack:${entry.id}`)}
+                            onClick={() => void handleDeletePack(entry.id, entry.displayValue)}
                             aria-label={`Удалить ${entry.displayValue}`}
-                            className="inline-flex items-center justify-center p-2 text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[10px] hover:bg-rose-500/10 transition-colors"
+                            className="inline-flex items-center justify-center p-2 text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[10px] hover:bg-rose-500/10 transition-colors disabled:opacity-40"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -523,24 +736,18 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                         {!row.skipped && row.status === 'free' && (
                           <button
                             type="button"
-                            onClick={() =>
-                              void skipUsernameCheck(row.username).then((r) =>
-                                onStoreUpdate(r.store),
-                              )
-                            }
-                            className="ios-btn mp-btn-secondary px-3 min-h-[36px] text-xs font-semibold rounded-[12px]"
+                            disabled={pendingKeys.has(`skip:${row.username}`)}
+                            onClick={() => void handleSkipCheck(row.username)}
+                            className="ios-btn mp-btn-secondary px-3.5 min-h-[44px] text-xs font-semibold rounded-[12px] disabled:opacity-40"
                           >
                             Пропустить
                           </button>
                         )}
                         <button
                           type="button"
-                          onClick={() =>
-                            void lockUsernameCheck(row.username).then((r) =>
-                              onStoreUpdate(r.store),
-                            )
-                          }
-                          className="ios-btn px-3 min-h-[36px] text-xs font-semibold bg-rose-500/12 text-rose-600 dark:text-rose-300 border border-rose-500/20 rounded-[12px]"
+                          disabled={pendingKeys.has(`lock:${row.username}`)}
+                          onClick={() => void handleLockCheck(row.username)}
+                          className="ios-btn px-3.5 min-h-[44px] text-xs font-semibold bg-rose-500/12 text-rose-600 dark:text-rose-300 border border-rose-500/20 rounded-[12px] disabled:opacity-40"
                         >
                           Блок в ТГ
                         </button>
@@ -591,12 +798,9 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                           {!row.skipped && row.status === 'free' && (
                             <button
                               type="button"
-                              onClick={() =>
-                                void skipUsernameCheck(row.username).then((r) =>
-                                  onStoreUpdate(r.store),
-                                )
-                              }
-                              className="text-xs font-medium text-[#6E6E73] dark:text-white/60 hover:text-[#111113] dark:hover:text-white hover:underline whitespace-nowrap"
+                              disabled={pendingKeys.has(`skip:${row.username}`)}
+                              onClick={() => void handleSkipCheck(row.username)}
+                              className="text-xs font-medium text-[#6E6E73] dark:text-white/60 hover:text-[#111113] dark:hover:text-white hover:underline whitespace-nowrap disabled:opacity-40"
                             >
                               Пропустить
                             </button>
@@ -604,12 +808,9 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                           {row.status !== 'locked' ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                void lockUsernameCheck(row.username).then((r) =>
-                                  onStoreUpdate(r.store),
-                                )
-                              }
-                              className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline whitespace-nowrap"
+                              disabled={pendingKeys.has(`lock:${row.username}`)}
+                              onClick={() => void handleLockCheck(row.username)}
+                              className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline whitespace-nowrap disabled:opacity-40"
                             >
                               Блок в ТГ
                             </button>
@@ -656,20 +857,17 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                       href={row.link}
                       target="_blank"
                       rel="noreferrer"
-                      className="ios-btn mp-btn-secondary inline-flex items-center gap-1 px-3 min-h-[38px] text-xs font-semibold rounded-[12px] whitespace-nowrap"
+                      className="ios-btn mp-btn-secondary inline-flex items-center gap-1 px-3.5 min-h-[44px] text-xs font-semibold rounded-[12px] whitespace-nowrap"
                     >
                       t.me
                       <ExternalLink className="w-3 h-3" />
                     </a>
                     <button
                       type="button"
-                      onClick={() =>
-                        void deleteSavedUsername(row.username).then((r) =>
-                          onStoreUpdate(r.store),
-                        )
-                      }
+                      disabled={pendingKeys.has(`del-saved:${row.username}`)}
+                      onClick={() => void handleDeleteSaved(row.username)}
                       aria-label={`Удалить @${row.username} из сохранённых`}
-                      className="min-w-[38px] min-h-[38px] flex items-center justify-center text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[12px] hover:bg-rose-500/10"
+                      className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[12px] hover:bg-rose-500/10 disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -726,13 +924,10 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                       <td className="py-3 px-5 text-right">
                         <button
                           type="button"
-                          onClick={() =>
-                            void deleteSavedUsername(row.username).then((r) =>
-                              onStoreUpdate(r.store),
-                            )
-                          }
+                          disabled={pendingKeys.has(`del-saved:${row.username}`)}
+                          onClick={() => void handleDeleteSaved(row.username)}
                           aria-label={`Удалить @${row.username} из сохранённых`}
-                          className="p-2 text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[10px] hover:bg-rose-500/10 transition-colors"
+                          className="p-2 text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[10px] hover:bg-rose-500/10 transition-colors disabled:opacity-40"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -762,49 +957,16 @@ export function PackManager({ store, onStoreUpdate }: Props) {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => {
-                  setBusy(true);
-                  setError(null);
-                  setStatusMsg(null);
-                  void checkPanelWatchlist()
-                    .then((r) => {
-                      onStoreUpdate(r.store);
-                      setStatusMsg(
-                        `Проверено: ${r.checkedCount}, уведомлений: ${r.alertsCount}.`,
-                      );
-                    })
-                    .catch((e) =>
-                      setError(e instanceof Error ? e.message : 'Ошибка проверки'),
-                    )
-                    .finally(() => setBusy(false));
-                }}
-                className="ios-btn mp-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-semibold rounded-[12px] whitespace-nowrap"
+                onClick={() => void handleCheckWatchlistNow()}
+                className="ios-btn mp-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-xs font-semibold rounded-[12px] whitespace-nowrap disabled:opacity-50"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className={`w-3.5 h-3.5 ${pendingKeys.has('watch:checkall') ? 'animate-spin' : ''}`} />
                 Проверить все сейчас
               </button>
             </div>
 
             <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!watchInput.trim()) return;
-                setBusy(true);
-                setError(null);
-                setStatusMsg(null);
-                void addPanelWatchlist(watchInput.trim())
-                  .then((r) => {
-                    onStoreUpdate(r.store);
-                    setWatchInput('');
-                    setStatusMsg(`@${r.entry.username} добавлен в снайпер.`);
-                  })
-                  .catch((err) =>
-                    setError(
-                      err instanceof Error ? err.message : 'Ошибка добавления',
-                    ),
-                  )
-                  .finally(() => setBusy(false));
-              }}
+              onSubmit={handleAddWatchSubmit}
               className="flex items-center gap-2"
             >
               <label htmlFor="watch-username" className="sr-only">
@@ -814,23 +976,27 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                 id="watch-username"
                 type="text"
                 value={watchInput}
-                onChange={(e) => setWatchInput(e.target.value)}
+                onChange={(e) => {
+                  setWatchInput(e.target.value);
+                  if (watchError) setWatchError(null);
+                }}
+                aria-invalid={Boolean(watchError)}
                 placeholder="@music или belto (ровно 5 букв)"
-                className="mp-panel-input flex-1 min-w-0 min-h-[42px] text-sm font-mono px-3 py-2"
+                className="mp-panel-input flex-1 min-w-0 min-h-[44px] text-base sm:text-sm font-mono px-3 py-2"
               />
               <MagneticActionButton
                 type="submit"
-                disabled={busy || !watchInput.trim()}
-                className="mp-btn-primary inline-flex items-center gap-1.5 px-4 min-h-[42px] text-sm font-semibold rounded-[14px] disabled:opacity-50 whitespace-nowrap"
+                disabled={busy}
+                className="mp-btn-primary inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-semibold rounded-[14px] disabled:opacity-50 whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
                 Следить
               </MagneticActionButton>
             </form>
 
-            {error && (
+            {watchError && (
               <p role="alert" className="text-xs font-semibold text-rose-600 dark:text-rose-400">
-                {error}
+                {watchError}
               </p>
             )}
             {statusMsg && (
@@ -846,7 +1012,7 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                 Пока нет отслеживаемых юзернеймов. Добавьте занятый юз выше или через /watch в чате.
               </div>
             ) : (
-              (store.watchlist ?? []).map((item) => {
+              (store.watchlist ?? []).filter((item) => !q || item.username.toLowerCase().includes(q)).map((item) => {
                 const stText =
                   item.lastStatus === 'free'
                     ? 'Свободен'
@@ -890,13 +1056,10 @@ export function PackManager({ store, onStoreUpdate }: Props) {
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        void removePanelWatchlist(item.username).then((r) =>
-                          onStoreUpdate(r.store),
-                        )
-                      }
+                      disabled={pendingKeys.has(`del-watch:${item.username}`)}
+                      onClick={() => void handleRemoveWatch(item.username)}
                       aria-label={`Убрать @${item.username} из снайпера`}
-                      className="min-w-[38px] min-h-[38px] flex items-center justify-center text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[12px] hover:bg-rose-500/10"
+                      className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#6E6E73] dark:text-white/45 hover:text-rose-500 rounded-[12px] hover:bg-rose-500/10 disabled:opacity-40"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

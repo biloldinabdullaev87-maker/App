@@ -12,6 +12,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { isAbortError } from '../../api';
+import { validateUsernameQuery } from '../../utils/reliability';
 import {
   BorderBeam,
   IOS_EASE,
@@ -33,7 +35,7 @@ interface AppleSpotlightProps {
   open: boolean;
   onClose: () => void;
   isDark: boolean;
-  onSearch: (query: string) => Promise<SpotlightResult | null>;
+  onSearch: (query: string, signal?: AbortSignal) => Promise<SpotlightResult | null>;
   onSave: (username: string) => void;
   onWatch: (username: string) => void;
   onLock: (username: string) => void;
@@ -69,68 +71,123 @@ export function AppleSpotlight({
   const [copied, setCopied] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
-  // Auto focus input on open
+  // Capture trigger element before opening & reset cleanly on close
   useEffect(() => {
-    if (!open) {
-      setQuery('');
-      setResult(null);
-      setSearchError(null);
-      return;
+    if (open) {
+      previousFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      triggerTelegramHaptic('light');
+      const timer = window.setTimeout(() => {
+        inputRef.current?.focus();
+      }, 90);
+      return () => window.clearTimeout(timer);
     }
-    triggerTelegramHaptic('light');
-    const timer = setTimeout(() => {
-      inputRef.current?.focus();
-    }, 100);
-    return () => clearTimeout(timer);
+
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = null;
+    setLoading(false);
+    setQuery('');
+    setResult(null);
+    setSearchError(null);
+    setCopied(false);
+    return undefined;
   }, [open]);
 
-  // Debounced auto-search
   useEffect(() => {
-    const clean = query.trim().replace(/^@+/, '').toLowerCase();
-    if (!clean) {
+    return () => {
+      activeAbortRef.current?.abort();
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Debounced auto-search with request cancellation
+  useEffect(() => {
+    if (!open) return;
+    const rawTrimmed = query.trim().replace(/^@+/, '');
+    if (!rawTrimmed) {
+      activeAbortRef.current?.abort();
       setResult(null);
       setSearchError(null);
-      return;
-    }
-    if (clean.length < 5) {
-      setResult(null);
+      setLoading(false);
       return;
     }
 
-    const timer = setTimeout(async () => {
+    if (rawTrimmed.length < 5) {
+      activeAbortRef.current?.abort();
+      setResult(null);
+      setLoading(false);
+      return;
+    }
+
+    const validation = validateUsernameQuery(query, lang === 'en' ? 'en' : 'ru');
+    if (!validation.ok || !validation.value) {
+      activeAbortRef.current?.abort();
+      setResult(null);
+      setLoading(false);
+      setSearchError(validation.error || null);
+      return;
+    }
+
+    const clean = validation.value;
+    const timer = window.setTimeout(async () => {
+      activeAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeAbortRef.current = controller;
+
       setLoading(true);
       setSearchError(null);
       try {
-        const res = await onSearch(clean);
+        const res = await onSearch(clean, controller.signal);
+        if (controller.signal.aborted) return;
         setResult(res);
         if (res) {
           triggerTelegramHaptic('light');
         }
       } catch (err) {
+        if (controller.signal.aborted || isAbortError(err)) return;
         setSearchError(err instanceof Error ? err.message : 'Search error');
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
-    }, 380);
+    }, 360);
 
-    return () => clearTimeout(timer);
-  }, [query, onSearch]);
+    return () => window.clearTimeout(timer);
+  }, [query, onSearch, open, lang]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = query.trim().replace(/^@+/, '').toLowerCase();
-    if (!clean || clean.length < 5) return;
+    const validation = validateUsernameQuery(query, lang === 'en' ? 'en' : 'ru');
+    if (!validation.ok || !validation.value) {
+      setSearchError(validation.error || null);
+      return;
+    }
+    const clean = validation.value;
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+
     setLoading(true);
     setSearchError(null);
     try {
-      const res = await onSearch(clean);
+      const res = await onSearch(clean, controller.signal);
+      if (controller.signal.aborted) return;
       setResult(res);
       if (res) triggerTelegramHaptic('medium');
     } catch (err) {
+      if (controller.signal.aborted || isAbortError(err)) return;
       setSearchError(err instanceof Error ? err.message : 'Search error');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   };
 
@@ -139,7 +196,10 @@ export function AppleSpotlight({
     triggerTelegramHaptic('light');
     void navigator.clipboard?.writeText(`@${result.username}`);
     setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1400);
   };
 
   const statusLabel = (st: SpotlightResult['status']) => {
@@ -166,7 +226,8 @@ export function AppleSpotlight({
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
-                  transition={{ duration: 0.24, ease: IOS_EASE }}
+                  transition={{ duration: 0.16, ease: IOS_EASE }}
+                  onClick={onClose}
                   className={`fixed inset-0 backdrop-blur-2xl ${
                     isDark ? 'bg-black/75' : 'bg-slate-900/35'
                   }`}
@@ -177,32 +238,44 @@ export function AppleSpotlight({
               <Dialog.Content
                 asChild
                 forceMount
+                onEscapeKeyDown={(e) => {
+                  e.preventDefault();
+                  onClose();
+                }}
+                onPointerDownOutside={(e) => {
+                  e.preventDefault();
+                  onClose();
+                }}
                 onOpenAutoFocus={(e) => {
                   e.preventDefault();
                   inputRef.current?.focus();
+                }}
+                onCloseAutoFocus={(e) => {
+                  e.preventDefault();
+                  previousFocusRef.current?.focus?.();
                 }}
               >
                 <motion.div
                   initial={
                     prefersReduced
                       ? { opacity: 0 }
-                      : { opacity: 0, y: -22, scale: 0.96, filter: 'blur(10px)' }
+                      : { opacity: 0, y: -14, scale: 0.97 }
                   }
                   animate={
                     prefersReduced
                       ? { opacity: 1 }
-                      : { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }
+                      : { opacity: 1, y: 0, scale: 1 }
                   }
                   exit={
                     prefersReduced
                       ? { opacity: 0 }
-                      : { opacity: 0, y: -14, scale: 0.96, filter: 'blur(8px)' }
+                      : { opacity: 0, y: -8, scale: 0.97 }
                   }
-                  transition={{ duration: 0.3, ease: IOS_EASE }}
-                  className={`relative z-10 w-full max-w-lg rounded-[30px] border shadow-[0_32px_90px_rgba(0,0,0,0.68)] overflow-hidden focus:outline-none ${
+                  transition={{ duration: 0.16, ease: IOS_EASE }}
+                  className={`relative z-10 w-full max-w-lg rounded-[28px] border shadow-[0_28px_80px_rgba(0,0,0,0.62)] overflow-hidden focus:outline-none ${
                     isDark
-                      ? 'bg-[#121422]/78 border-white/[0.20] text-white backdrop-blur-[46px] saturate-[220%]'
-                      : 'bg-white/86 border-white/90 text-[#111113] backdrop-blur-[46px] saturate-[215%]'
+                      ? 'bg-[#121422]/86 border-white/[0.20] text-white backdrop-blur-[32px] saturate-[195%]'
+                      : 'bg-white/90 border-white/95 text-[#111113] backdrop-blur-[32px] saturate-[190%]'
                   }`}
                 >
                   <Dialog.Title className="sr-only">
@@ -218,7 +291,7 @@ export function AppleSpotlight({
                   {/* Top Search Input Bar */}
                   <form
                     onSubmit={handleSubmit}
-                    className={`p-3 sm:p-4 flex items-center gap-2.5 border-b ${
+                    className={`p-3 sm:p-4 flex items-center gap-2 border-b ${
                       isDark ? 'border-white/[0.12]' : 'border-black/[0.07]'
                     }`}
                   >
@@ -228,7 +301,7 @@ export function AppleSpotlight({
                           ? 'text-[#536DFF]'
                           : isDark
                             ? 'text-white/60'
-                            : 'text-black/50'
+                            : 'text-black/55'
                       }`}
                     >
                       {loading ? (
@@ -246,10 +319,10 @@ export function AppleSpotlight({
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder={
                         lang === 'en'
-                          ? 'Spotlight search: @username, word…'
-                          : 'Spotlight поиск: @username, слово…'
+                          ? 'Search @username…'
+                          : 'Поиск @username…'
                       }
-                      className="ios-title flex-1 min-w-0 bg-transparent text-base sm:text-lg font-semibold tracking-tight placeholder:font-normal placeholder:opacity-40 focus:outline-none"
+                      className="ios-title flex-1 min-w-0 bg-transparent text-[15px] sm:text-lg font-semibold tracking-tight placeholder:font-normal placeholder:opacity-45 focus:outline-none"
                     />
 
                     {query && (
@@ -262,10 +335,10 @@ export function AppleSpotlight({
                           inputRef.current?.focus();
                         }}
                         aria-label="Clear"
-                        className={`ios-btn w-10 h-10 rounded-full inline-flex items-center justify-center shrink-0 ${
+                        className={`ios-btn w-11 h-11 min-w-[44px] min-h-[44px] rounded-full inline-flex items-center justify-center shrink-0 ${
                           isDark
                             ? 'bg-white/10 text-white/75'
-                            : 'bg-black/[0.06] text-black/70'
+                            : 'bg-black/[0.06] text-black/75'
                         }`}
                       >
                         <X className="w-4 h-4" />
@@ -276,7 +349,7 @@ export function AppleSpotlight({
                       <button
                         type="button"
                         aria-label="Close Spotlight"
-                        className={`ios-btn px-3 min-h-[40px] text-xs font-semibold rounded-full ${subBtnCls}`}
+                        className={`ios-btn px-3.5 min-h-[44px] text-xs font-semibold rounded-full ${subBtnCls}`}
                       >
                         {lang === 'en' ? 'Esc' : 'Закрыть'}
                       </button>
@@ -289,12 +362,12 @@ export function AppleSpotlight({
                 <div className="py-6 text-center space-y-2.5">
                   <div
                     className={`w-12 h-12 rounded-full mx-auto flex items-center justify-center ${
-                      isDark ? 'bg-white/[0.06] text-white/45' : 'bg-black/[0.04] text-black/45'
+                      isDark ? 'bg-white/[0.06] text-white/45' : 'bg-black/[0.05] text-black/50'
                     }`}
                   >
                     <Sparkles className="w-5 h-5" />
                   </div>
-                  <p className={`text-xs ${isDark ? 'text-white/55' : 'text-black/55'}`}>
+                  <p className={`text-xs ${isDark ? 'text-white/60' : 'text-black/60'}`}>
                     {lang === 'en'
                       ? 'Type any 5–8 letter handle to reveal live valuation & Fragment status'
                       : 'Введите от 5 до 8 букв для мгновенной оценки и статуса в Fragment'}
@@ -305,7 +378,7 @@ export function AppleSpotlight({
                         key={ex}
                         type="button"
                         onClick={() => setQuery(ex)}
-                        className={`ios-pill ios-btn px-3 min-h-[36px] text-[11px] font-mono ${subBtnCls}`}
+                        className={`ios-pill ios-btn px-3.5 min-h-[44px] text-xs font-mono ${subBtnCls}`}
                       >
                         @{ex}
                       </button>
@@ -316,6 +389,7 @@ export function AppleSpotlight({
 
               {searchError && (
                 <div
+                  role="alert"
                   className={`p-3 rounded-[16px] text-xs font-semibold border ${
                     isDark
                       ? 'bg-red-500/15 text-red-200 border-red-400/25'
@@ -330,10 +404,10 @@ export function AppleSpotlight({
                 {result && (
                   <motion.div
                     key={result.username}
-                    initial={{ opacity: 0, scale: 0.95, filter: 'blur(8px)' }}
-                    animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-                    exit={{ opacity: 0, scale: 0.96, filter: 'blur(6px)' }}
-                    transition={{ duration: 0.32, ease: IOS_EASE }}
+                    initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.98 }}
+                    animate={prefersReduced ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+                    exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
+                    transition={{ duration: 0.24, ease: IOS_EASE }}
                     className={`rounded-[24px] p-4 sm:p-5 border relative overflow-hidden ${
                       isDark
                         ? 'bg-white/[0.05] border-white/[0.12]'
@@ -347,13 +421,13 @@ export function AppleSpotlight({
                     />
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute -top-12 -right-12 w-44 h-44 rounded-full blur-2xl opacity-25 bg-[radial-gradient(ellipse_at_center,_#536DFF,_transparent_70%)]"
+                      className="pointer-events-none absolute -top-12 -right-12 w-44 h-44 rounded-full opacity-30 bg-[radial-gradient(ellipse_at_center,_rgba(83,109,255,0.45),_transparent_70%)]"
                     />
 
                     <div className="relative z-10 space-y-4">
                       <div className="flex items-center gap-3.5">
                         <motion.div
-                          initial={{ scale: 0.88 }}
+                          initial={{ scale: 0.9 }}
                           animate={{ scale: 1 }}
                           transition={IOS_SPRING}
                           className="w-14 h-14 rounded-full flex items-center justify-center text-lg font-black text-white shadow-lg shrink-0"
@@ -375,14 +449,18 @@ export function AppleSpotlight({
                               @{result.username}
                             </h4>
                             <span
-                              className={`text-[11px] font-mono font-bold uppercase tracking-wider shrink-0 ${
+                              className={`text-[11px] font-semibold shrink-0 ${
                                 result.status === 'free'
-                                  ? 'text-emerald-400'
+                                  ? isDark
+                                    ? 'text-emerald-400'
+                                    : 'text-emerald-700'
                                   : result.status === 'fragment'
-                                    ? 'text-[#A99BFF]'
+                                    ? isDark
+                                      ? 'text-[#B2A6FF]'
+                                      : 'text-[#5B45E0]'
                                     : isDark
-                                      ? 'text-white/70'
-                                      : 'text-black/65'
+                                      ? 'text-white/75'
+                                      : 'text-black/70'
                               }`}
                             >
                               {statusLabel(result.status)}
@@ -390,11 +468,15 @@ export function AppleSpotlight({
                           </div>
 
                           <div className="flex items-center gap-2 mt-0.5 text-xs">
-                            <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                            <span
+                              className={`font-mono font-bold tabular-nums ${
+                                isDark ? 'text-emerald-400' : 'text-emerald-700'
+                              }`}
+                            >
                               ≈ {result.ton} TON
                             </span>
                             <span className={isDark ? 'text-white/40' : 'text-black/40'}>·</span>
-                            <span className={isDark ? 'text-white/60' : 'text-black/60'}>
+                            <span className={isDark ? 'text-white/62' : 'text-black/62'}>
                               {result.username.length} {copy.lettersWord} ·{' '}
                               {result.isWord ? copy.realWordTag : copy.brandTag}
                             </span>
@@ -404,7 +486,7 @@ export function AppleSpotlight({
 
                       <p
                         className={`text-xs leading-relaxed ${
-                          isDark ? 'text-white/70' : 'text-black/70'
+                          isDark ? 'text-white/72' : 'text-black/72'
                         }`}
                       >
                         {result.note}

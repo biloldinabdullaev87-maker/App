@@ -31,6 +31,9 @@ interface AdminTabProps {
   onChangeAdminBroadcastText: (v: string) => void;
   adminBroadcastAud: BroadcastAudience;
   onChangeAdminBroadcastAud: (v: BroadcastAudience) => void;
+  grantFormError?: string | null;
+  keyFormError?: string | null;
+  broadcastFormError?: string | null;
   onGrant: (e: React.FormEvent) => void;
   onBroadcast: (e: React.FormEvent) => void;
   onGenKey: (e: React.FormEvent) => void;
@@ -60,6 +63,9 @@ export function AdminTab({
   onChangeAdminBroadcastText,
   adminBroadcastAud,
   onChangeAdminBroadcastAud,
+  grantFormError,
+  keyFormError,
+  broadcastFormError,
   onGrant,
   onBroadcast,
   onGenKey,
@@ -78,7 +84,8 @@ export function AdminTab({
     subBtnCls,
     positiveBtnCls,
     dangerBtnCls,
-    accentHex,
+    accentTextCls,
+    positiveTextCls,
   } = tokens;
 
   return (
@@ -93,7 +100,7 @@ export function AdminTab({
           <h2 className="ios-title text-base font-bold">
             {copy.adminGrantTitle}
           </h2>
-          <form onSubmit={onGrant} className="space-y-3">
+          <form onSubmit={onGrant} noValidate className="space-y-3">
             <label htmlFor="miniapp-admin-target" className="sr-only">
               {copy.adminTargetPh}
             </label>
@@ -113,6 +120,8 @@ export function AdminTab({
                 id="miniapp-admin-days"
                 type="number"
                 min="1"
+                max="36500"
+                aria-label={copy.adminDaysPh}
                 value={adminDays}
                 onChange={(e) => onChangeAdminDays(e.target.value)}
                 placeholder={copy.adminDaysPh}
@@ -121,12 +130,18 @@ export function AdminTab({
               <input
                 id="miniapp-admin-plan"
                 type="text"
+                aria-label={copy.adminPlanPh}
                 value={adminPlanName}
                 onChange={(e) => onChangeAdminPlanName(e.target.value)}
                 placeholder={copy.adminPlanPh}
                 className={`ios-btn flex-1 min-w-0 text-sm px-3.5 min-h-[44px] border ${inputCls}`}
               />
             </div>
+            {grantFormError && (
+              <p role="alert" className="text-[11px] font-semibold text-rose-400 px-1">
+                {grantFormError}
+              </p>
+            )}
             <div className={`p-1.5 rounded-[16px] flex flex-wrap gap-1.5 ${titaniumCls}`}>
               {[
                 { label: `1 ${copy.daysUnit}`, d: '1', name: 'Тест · 1 день' },
@@ -142,7 +157,7 @@ export function AdminTab({
                     onChangeAdminDays(p.d);
                     onChangeAdminPlanName(p.name);
                   }}
-                  className={`ios-pill ios-btn px-3 min-h-[34px] text-xs font-semibold ${subBtnCls}`}
+                  className={`ios-pill ios-btn px-3.5 min-h-[44px] text-xs font-semibold ${subBtnCls}`}
                 >
                   {p.label}
                 </button>
@@ -152,7 +167,7 @@ export function AdminTab({
               sheen
               type="submit"
               disabled={busy}
-              className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[46px] px-4 text-sm font-semibold disabled:opacity-50 ${primaryBtnCls}`}
+              className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[48px] px-4 text-sm font-semibold disabled:opacity-50 ${primaryBtnCls}`}
             >
               <Gift className="w-4 h-4" />
               {copy.grantBtn}
@@ -167,18 +182,24 @@ export function AdminTab({
           className={`p-5 space-y-3.5 ${cardCls}`}
         >
           <h2 className="ios-title text-base font-bold flex items-center gap-2">
-            <Megaphone className="w-4 h-4" style={{ color: accentHex }} />
+            <Megaphone className={`w-4 h-4 ${accentTextCls}`} />
             {copy.broadcastTitle}
           </h2>
-          <form onSubmit={onBroadcast} className="space-y-2.5">
+          <form onSubmit={onBroadcast} noValidate className="space-y-2.5">
             <textarea
               id="miniapp-admin-broadcast"
               rows={2}
+              aria-label={copy.broadcastTitle}
               value={adminBroadcastText}
               onChange={(e) => onChangeAdminBroadcastText(e.target.value)}
               placeholder={copy.broadcastPh}
-              className={`ios-btn w-full text-xs p-3.5 border ${inputCls}`}
+              className={`ios-btn w-full text-sm p-3.5 border ${inputCls}`}
             />
+            {broadcastFormError && (
+              <p role="alert" className="text-[11px] font-semibold text-rose-400 px-1">
+                {broadcastFormError}
+              </p>
+            )}
             <div className="flex items-center gap-2">
               <select
                 aria-label="Broadcast audience"
@@ -194,7 +215,7 @@ export function AdminTab({
               </select>
               <MagneticActionButton
                 type="submit"
-                disabled={busy || !adminBroadcastText.trim()}
+                disabled={busy}
                 className={`inline-flex items-center gap-1.5 px-4 min-h-[44px] text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
               >
                 <Send className="w-3.5 h-3.5" />
@@ -213,38 +234,47 @@ export function AdminTab({
           className={`p-5 space-y-3.5 ${cardCls}`}
         >
           <h2 className="ios-title text-base font-bold">{copy.genKeyTitle}</h2>
-          <form onSubmit={onGenKey} className="flex items-center gap-2">
-            <input
-              id="miniapp-admin-key-days"
-              type="number"
-              min="1"
-              aria-label={copy.adminDaysPh}
-              value={adminKeyDays}
-              onChange={(e) => onChangeAdminKeyDays(e.target.value)}
-              className={`ios-btn w-20 text-sm font-mono tabular-nums px-3 min-h-[44px] border ${inputCls}`}
-            />
-            <input
-              id="miniapp-admin-key-uses"
-              type="number"
-              min="1"
-              aria-label="Uses"
-              value={adminKeyUses}
-              onChange={(e) => onChangeAdminKeyUses(e.target.value)}
-              className={`ios-btn w-16 text-sm font-mono tabular-nums px-3 min-h-[44px] border ${inputCls}`}
-            />
-            <MagneticActionButton
-              type="submit"
-              disabled={busy}
-              className={`flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              {copy.genKeyBtn}
-            </MagneticActionButton>
+          <form onSubmit={onGenKey} noValidate className="space-y-2">
+            <div className="flex items-center gap-2">
+              <input
+                id="miniapp-admin-key-days"
+                type="number"
+                min="1"
+                max="36500"
+                aria-label={copy.adminDaysPh}
+                value={adminKeyDays}
+                onChange={(e) => onChangeAdminKeyDays(e.target.value)}
+                className={`ios-btn w-20 text-sm font-mono tabular-nums px-3 min-h-[44px] border ${inputCls}`}
+              />
+              <input
+                id="miniapp-admin-key-uses"
+                type="number"
+                min="1"
+                max="10000"
+                aria-label="Uses"
+                value={adminKeyUses}
+                onChange={(e) => onChangeAdminKeyUses(e.target.value)}
+                className={`ios-btn w-16 text-sm font-mono tabular-nums px-3 min-h-[44px] border ${inputCls}`}
+              />
+              <MagneticActionButton
+                type="submit"
+                disabled={busy}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 text-xs font-semibold disabled:opacity-50 whitespace-nowrap ${primaryBtnCls}`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {copy.genKeyBtn}
+              </MagneticActionButton>
+            </div>
+            {keyFormError && (
+              <p role="alert" className="text-[11px] font-semibold text-rose-400 px-1">
+                {keyFormError}
+              </p>
+            )}
           </form>
 
           {generatedKey && (
             <div
-              className={`flex items-center justify-between gap-2 rounded-[16px] px-3.5 py-2.5 ${titaniumCls}`}
+              className={`flex items-center justify-between gap-2 rounded-[16px] px-3.5 py-2 ${titaniumCls}`}
             >
               <span className="font-mono text-xs font-bold truncate">
                 {generatedKey}
@@ -253,10 +283,10 @@ export function AdminTab({
                 type="button"
                 aria-label="Copy key"
                 onClick={onCopyGeneratedKey}
-                className="w-9 h-9 inline-flex items-center justify-center shrink-0"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center shrink-0"
               >
                 {copiedGenerated ? (
-                  <Check className="w-4 h-4 text-emerald-400" />
+                  <Check className={`w-4 h-4 ${positiveTextCls}`} />
                 ) : (
                   <Copy className="w-4 h-4" />
                 )}
@@ -283,7 +313,7 @@ export function AdminTab({
                   </span>
                   <span
                     className={`text-xs font-semibold whitespace-nowrap tabular-nums ${
-                      u.activeSubscription ? 'text-emerald-400' : mutedCls
+                      u.activeSubscription ? positiveTextCls : mutedCls
                     }`}
                   >
                     {u.role === 'admin'
@@ -301,7 +331,7 @@ export function AdminTab({
                       onClick={() =>
                         onQuickGrant(u.telegramId, 7, 'Подписка · 1 неделя')
                       }
-                      className={`ios-btn px-3 min-h-[36px] text-xs font-semibold ${subBtnCls}`}
+                      className={`ios-btn px-3.5 min-h-[44px] text-xs font-semibold ${subBtnCls}`}
                     >
                       +7 {copy.daysUnit}
                     </button>
@@ -311,7 +341,7 @@ export function AdminTab({
                       onClick={() =>
                         onQuickGrant(u.telegramId, 30, 'Подписка · 1 месяц')
                       }
-                      className={`ios-btn px-3 min-h-[36px] text-xs font-semibold ${subBtnCls}`}
+                      className={`ios-btn px-3.5 min-h-[44px] text-xs font-semibold ${subBtnCls}`}
                     >
                       +30 {copy.daysUnit}
                     </button>
@@ -321,7 +351,7 @@ export function AdminTab({
                       onClick={() =>
                         onQuickGrant(u.telegramId, 3650, 'Безлимит (навсегда)')
                       }
-                      className={`ios-btn px-3 min-h-[36px] text-xs font-semibold ${positiveBtnCls}`}
+                      className={`ios-btn px-3.5 min-h-[44px] text-xs font-semibold ${positiveBtnCls}`}
                     >
                       {copy.foreverLabel}
                     </button>
@@ -330,7 +360,7 @@ export function AdminTab({
                         type="button"
                         disabled={busy}
                         onClick={() => onRevoke(u.telegramId)}
-                        className={`ios-btn px-3 min-h-[36px] text-xs font-semibold ${dangerBtnCls}`}
+                        className={`ios-btn px-3.5 min-h-[44px] text-xs font-semibold ${dangerBtnCls}`}
                       >
                         {copy.revokeBtn}
                       </button>

@@ -1,25 +1,36 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Bot,
   Check,
   Cloud,
   Copy,
   Download,
+  Globe,
   KeyRound,
+  RefreshCw,
   Save,
   Smartphone,
 } from 'lucide-react';
-import { updateBotSettings, type TelegramStatus } from '../api';
+import {
+  extractApiErrorMessage,
+  probeMiniAppUrl,
+  updateBotSettings,
+  type TelegramStatus,
+} from '../api';
 import type { BotStoreData } from '../bot/types';
+import { useToast } from './ui/ToastProvider';
 import { MagneticActionButton, SpotlightSurface } from './ui/motionPrimitives';
+import { validateHttpOrEmptyUrl, validateIntRange } from '../utils/reliability';
 
 interface Props {
   store: BotStoreData;
   status: TelegramStatus;
   onStoreUpdate: (next: BotStoreData) => void;
-  onStatusUpdate?: (next: TelegramStatus) => void;
+  onStatusUpdate?: (next: BotStatusUpdate) => void;
   onOpenMiniApp?: () => void;
 }
+
+type BotStatusUpdate = TelegramStatus;
 
 const GOOGLE_SECRET_GUIDE = `Имя секрета: GEMINI_API_KEY
 Где взять бесплатно (без карты): https://aistudio.google.com/apikey -> Create API key
@@ -32,6 +43,7 @@ export function TextsAndDeploy({
   onStatusUpdate,
   onOpenMiniApp,
 }: Props) {
+  const { showToast } = useToast();
   const [botName, setBotName] = useState(store.settings.botName);
   const [paywallEnabled, setPaywallEnabled] = useState(
     store.settings.paywallEnabled,
@@ -60,12 +72,20 @@ export function TextsAndDeploy({
   const [miniAppUrl, setMiniAppUrl] = useState(store.settings.miniAppUrl || '');
   const [texts, setTexts] = useState(store.settings.texts);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [copiedMiniApp, setCopiedMiniApp] = useState(false);
   const [copiedHealth, setCopiedHealth] = useState(false);
   const [copiedSecretName, setCopiedSecretName] = useState(false);
   const [copiedSecretGuide, setCopiedSecretGuide] = useState(false);
+  const [probingMiniApp, setProbingMiniApp] = useState(false);
+  const [probeNotice, setProbeNotice] = useState<{
+    reachable: boolean;
+    message: string;
+  } | null>(null);
+  const saveLockRef = useRef(false);
+  const probeLockRef = useRef(false);
 
   const healthUrl =
     typeof window !== 'undefined'
@@ -74,54 +94,170 @@ export function TextsAndDeploy({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
+    if (saveLockRef.current) return;
+    setSaveError(null);
     setSavedNotice(null);
+
+    const trimmedBotName = botName.trim();
+    if (!trimmedBotName || trimmedBotName.length > 64) {
+      const msg = 'Название бота должно быть от 1 до 64 символов.';
+      setSaveError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+
+    const delayCheck = validateIntRange(delayMs, 200, 20000, 'Пауза /find (мс)');
+    if (!delayCheck.ok || delayCheck.value === undefined) {
+      const msg = delayCheck.error || 'Некорректная пауза';
+      setSaveError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+
+    const minTonCheck = validateIntRange(minTon, 1, 1000000, 'Минимальная оценка TON');
+    if (!minTonCheck.ok || minTonCheck.value === undefined) {
+      const msg = minTonCheck.error || 'Некорректная оценка TON';
+      setSaveError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+
+    const trialSearchesCheck = validateIntRange(
+      freeTrialSearches,
+      0,
+      1000,
+      'Бесплатных поисков',
+    );
+    if (!trialSearchesCheck.ok || trialSearchesCheck.value === undefined) {
+      const msg = trialSearchesCheck.error || 'Некорректное число поисков';
+      setSaveError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+
+    const trialHoursCheck = validateIntRange(
+      autoTrialHours,
+      0,
+      8760,
+      'Авто-триал (часов)',
+    );
+    if (!trialHoursCheck.ok || trialHoursCheck.value === undefined) {
+      const msg = trialHoursCheck.error || 'Некорректное число часов триала';
+      setSaveError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+
+    const urlCheck = validateHttpOrEmptyUrl(miniAppUrl);
+    if (!urlCheck.ok) {
+      const msg = urlCheck.error || 'Некорректный URL Mini App';
+      setSaveError(msg);
+      showToast(msg, { kind: 'error' });
+      return;
+    }
+
+    saveLockRef.current = true;
+    setSaving(true);
     try {
       const res = await updateBotSettings({
-        botName: botName.trim() || store.settings.botName,
+        botName: trimmedBotName,
         paywallEnabled,
-        freeTrialSearches: Math.max(0, Number(freeTrialSearches) || 0),
-        autoTrialHours: Math.max(0, Number(autoTrialHours) || 0),
-        simulatedSearchDelayMs: Math.min(
-          20000,
-          Math.max(200, Number(delayMs) || 1200),
-        ),
-        minTon: Math.max(1, Number(minTon) || 10),
+        freeTrialSearches: trialSearchesCheck.value,
+        autoTrialHours: trialHoursCheck.value,
+        simulatedSearchDelayMs: delayCheck.value,
+        minTon: minTonCheck.value,
         wordsOnly,
         autoEnabled,
         autoIntervalMinutes: Number(autoIntervalMinutes) || 10,
         aiChatEnabled,
         aiReplyInGroups,
-        miniAppUrl: miniAppUrl.trim(),
+        miniAppUrl: urlCheck.value ?? '',
         texts,
       });
       onStoreUpdate(res.store);
+      setMiniAppUrl(res.store.settings.miniAppUrl || '');
       if (res.status) {
         onStatusUpdate?.(res.status);
       }
-      setSavedNotice('Настройки и тексты бота сохранены.');
+      const okMsg = 'Настройки, тексты и кнопка Mini App сохранены.';
+      setSavedNotice(okMsg);
+      showToast(okMsg, { kind: 'success' });
+    } catch (err) {
+      const errMsg = extractApiErrorMessage(err, 'Не удалось сохранить настройки');
+      setSaveError(errMsg);
+      showToast(errMsg, { kind: 'error' });
     } finally {
+      saveLockRef.current = false;
       setSaving(false);
     }
   };
 
-  const copyWebhook = async () => {
+  const handleProbeMiniApp = async (explicitCandidate?: string) => {
+    if (probeLockRef.current) return;
+    setProbeNotice(null);
+
+    const trimmedInput = (explicitCandidate ?? miniAppUrl).trim();
+    if (trimmedInput) {
+      const urlCheck = validateHttpOrEmptyUrl(trimmedInput);
+      if (!urlCheck.ok) {
+        const msg = urlCheck.error || 'Некорректный URL Mini App';
+        setProbeNotice({ reachable: false, message: msg });
+        showToast(msg, { kind: 'error' });
+        return;
+      }
+    }
+
+    let candidateToProbe = trimmedInput;
+    if (!candidateToProbe && typeof window !== 'undefined') {
+      const origin = window.location.origin;
+      if (origin.startsWith('https://') && !origin.includes('://ais-dev-')) {
+        candidateToProbe = `${origin}/miniapp`;
+      }
+    }
+    if (!candidateToProbe && status.suggestedMiniAppUrl) {
+      candidateToProbe = status.suggestedMiniAppUrl;
+    }
+
+    probeLockRef.current = true;
+    setProbingMiniApp(true);
     try {
-      await navigator.clipboard.writeText(status.webhookUrl);
-      setCopiedWebhook(true);
-      window.setTimeout(() => setCopiedWebhook(false), 1500);
-    } catch {
-      // Clipboard fallback ignored
+      const res = await probeMiniAppUrl(candidateToProbe || undefined);
+      onStoreUpdate(res.store);
+      onStatusUpdate?.(res.status);
+      if (res.reachable) {
+        setMiniAppUrl(res.miniAppUrl);
+        const msg = 'Публичный HTTPS подтверждён! Кнопка Mini App в Telegram обновлена.';
+        setProbeNotice({ reachable: true, message: msg });
+        showToast(msg, { kind: 'success' });
+      } else {
+        const msg =
+          res.reason ||
+          'Адрес пока не отвечает публично без входа Google.';
+        setProbeNotice({ reachable: false, message: msg });
+        showToast(msg, { kind: 'error' });
+      }
+    } catch (err) {
+      const msg = extractApiErrorMessage(err, 'Не удалось проверить адрес Mini App');
+      setProbeNotice({ reachable: false, message: msg });
+      showToast(msg, { kind: 'error' });
+    } finally {
+      probeLockRef.current = false;
+      setProbingMiniApp(false);
     }
   };
 
-  const copyMiniApp = async () => {
+  const copyWithFeedback = async (
+    value: string,
+    onFlag: (val: boolean) => void,
+    successText: string,
+  ) => {
     try {
-      await navigator.clipboard.writeText(status.miniAppUrl);
-      setCopiedMiniApp(true);
-      window.setTimeout(() => setCopiedMiniApp(false), 1500);
+      await navigator.clipboard.writeText(value);
+      onFlag(true);
+      window.setTimeout(() => onFlag(false), 1500);
+      showToast(successText, { kind: 'success' });
     } catch {
-      // Clipboard fallback ignored
+      showToast('Не удалось скопировать в буфер обмена', { kind: 'error' });
     }
   };
 
@@ -231,7 +367,7 @@ export function TextsAndDeploy({
                   key={opt.id}
                   type="button"
                   onClick={opt.onSelect}
-                  className={`ios-btn py-2 px-2.5 text-xs font-semibold rounded-[12px] transition-colors ${
+                  className={`ios-btn min-h-[44px] py-2 px-2.5 text-xs font-semibold rounded-[12px] transition-colors ${
                     opt.active ? 'mp-btn-primary' : 'mp-btn-secondary'
                   }`}
                 >
@@ -369,15 +505,17 @@ export function TextsAndDeploy({
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText('GEMINI_API_KEY');
-                  setCopiedSecretName(true);
-                  window.setTimeout(() => setCopiedSecretName(false), 1500);
-                }}
-                className="ios-btn mp-btn-secondary inline-flex items-center gap-1 px-2.5 min-h-[28px] text-[11px] font-mono font-semibold rounded-[9px]"
+                onClick={() =>
+                  void copyWithFeedback(
+                    'GEMINI_API_KEY',
+                    setCopiedSecretName,
+                    'Имя секрета GEMINI_API_KEY скопировано',
+                  )
+                }
+                className="ios-btn mp-btn-secondary inline-flex items-center gap-1 px-3 min-h-[36px] text-[11px] font-mono font-semibold rounded-[10px]"
               >
                 {copiedSecretName ? (
-                  <Check className="w-3 h-3 text-emerald-500" />
+                  <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                 ) : (
                   <Copy className="w-3 h-3" />
                 )}
@@ -389,16 +527,18 @@ export function TextsAndDeploy({
             </p>
             <button
               type="button"
-              onClick={() => {
-                void navigator.clipboard?.writeText(GOOGLE_SECRET_GUIDE);
-                setCopiedSecretGuide(true);
-                window.setTimeout(() => setCopiedSecretGuide(false), 1500);
-              }}
-              className="ios-btn mp-btn-secondary inline-flex items-center gap-1.5 px-3 min-h-[32px] text-[11px] font-semibold rounded-[10px]"
+              onClick={() =>
+                void copyWithFeedback(
+                  GOOGLE_SECRET_GUIDE,
+                  setCopiedSecretGuide,
+                  'Инструкция для секрета скопирована',
+                )
+              }
+              className="ios-btn mp-btn-secondary inline-flex items-center gap-1.5 px-3.5 min-h-[40px] text-[11px] font-semibold rounded-[10px]"
             >
               {copiedSecretGuide ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   Скопировано
                 </>
               ) : (
@@ -500,9 +640,14 @@ export function TextsAndDeploy({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 pt-2">
-          <div>
-            {savedNotice && (
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <div className="min-w-0 flex-1">
+            {saveError && (
+              <p role="alert" className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                {saveError}
+              </p>
+            )}
+            {!saveError && savedNotice && (
               <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                 {savedNotice}
               </span>
@@ -511,10 +656,10 @@ export function TextsAndDeploy({
           <MagneticActionButton
             type="submit"
             disabled={saving}
-            className="mp-btn-primary inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] text-sm font-semibold rounded-[14px] whitespace-nowrap"
+            className="mp-btn-primary inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] text-sm font-semibold rounded-[14px] whitespace-nowrap disabled:opacity-60"
           >
             <Save className="w-4 h-4" />
-            Сохранить настройки
+            {saving ? 'Сохраняю…' : 'Сохранить настройки'}
           </MagneticActionButton>
         </div>
       </form>
@@ -530,7 +675,7 @@ export function TextsAndDeploy({
               className={`text-xs font-semibold ${
                 status.tokenConfigured
                   ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-amber-600 dark:text-amber-300'
+                  : 'text-amber-700 dark:text-amber-300'
               }`}
             >
               {status.tokenConfigured
@@ -580,17 +725,23 @@ export function TextsAndDeploy({
               URL для Webhook (если нужен webhook вместо polling)
             </div>
             <div className="flex items-center gap-2">
-              <code className="mp-panel-input flex-1 text-xs font-mono px-3 py-2 truncate">
+              <code className="mp-panel-input flex-1 min-h-[44px] flex items-center text-xs font-mono px-3 py-2 truncate">
                 {status.webhookUrl}
               </code>
               <button
                 type="button"
-                onClick={() => void copyWebhook()}
+                onClick={() =>
+                  void copyWithFeedback(
+                    status.webhookUrl,
+                    setCopiedWebhook,
+                    'URL вебхука скопирован',
+                  )
+                }
                 aria-label="Скопировать URL вебхука"
-                className="ios-btn mp-btn-secondary p-2.5 rounded-[12px]"
+                className="ios-btn mp-btn-secondary w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[12px] shrink-0"
               >
                 {copiedWebhook ? (
-                  <Check className="w-4 h-4 text-emerald-500" />
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 ) : (
                   <Copy className="w-4 h-4" />
                 )}
@@ -614,7 +765,7 @@ export function TextsAndDeploy({
               className={`text-xs font-semibold ${
                 status.miniAppPublic
                   ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-amber-600 dark:text-amber-300'
+                  : 'text-amber-700 dark:text-amber-300'
               }`}
             >
               {status.miniAppPublic ? 'Публичный HTTPS' : 'Приватный dev-URL'}
@@ -623,34 +774,87 @@ export function TextsAndDeploy({
           <p className="text-xs text-[#6E6E73] dark:text-white/60 leading-relaxed">
             {status.miniAppPublic
               ? 'Mini App открывается без входа в Google по кнопке меню и команде /app.'
-              : 'Адрес ais-dev закрыт авторизацией Google, поэтому внутри Telegram просит вход. Можно без ПК загрузить код на Render / Koyeb (free tier) или опубликовать приложение (Publish) и вставить публичный HTTPS-адрес слева.'}
+              : 'Адрес ais-dev закрыт авторизацией Google, поэтому Telegram просит вход. Нажмите «Publish» в AI Studio и проверьте Share-ссылку ниже, или вставьте публичный HTTPS-адрес Render / Koyeb в поле слева.'}
           </p>
           <div className="flex items-center gap-2">
-            <code className="mp-panel-input flex-1 text-xs font-mono px-3 py-2 truncate">
+            <code className="mp-panel-input flex-1 min-h-[44px] flex items-center text-xs font-mono px-3 py-2 truncate">
               {status.miniAppUrl}
             </code>
             <button
               type="button"
-              onClick={() => void copyMiniApp()}
+              onClick={() =>
+                void copyWithFeedback(
+                  status.miniAppUrl,
+                  setCopiedMiniApp,
+                  'URL Mini App скопирован',
+                )
+              }
               aria-label="Скопировать URL Mini App"
-              className="ios-btn mp-btn-secondary p-2.5 rounded-[12px]"
+              className="ios-btn mp-btn-secondary w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[12px] shrink-0"
             >
               {copiedMiniApp ? (
-                <Check className="w-4 h-4 text-emerald-500" />
+                <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               ) : (
                 <Copy className="w-4 h-4" />
               )}
             </button>
           </div>
-          {onOpenMiniApp && (
-            <MagneticActionButton
-              onClick={onOpenMiniApp}
-              className="mp-btn-primary inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 min-h-[42px] text-xs font-semibold rounded-[14px] whitespace-nowrap"
-            >
-              <Smartphone className="w-4 h-4" />
-              Открыть превью Mini App
-            </MagneticActionButton>
+          {status.suggestedMiniAppUrl && !status.miniAppPublic && (
+            <div className="rounded-[12px] bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.08] dark:border-white/[0.10] p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[#6E6E73] dark:text-white/60">
+                <span className="inline-flex items-center gap-1 font-medium">
+                  <Globe className="w-3.5 h-3.5 text-[#536DFF]" />
+                  Share-адрес после Publish
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMiniAppUrl(status.suggestedMiniAppUrl || '')}
+                  className="text-[#536DFF] font-semibold hover:underline whitespace-nowrap shrink-0"
+                >
+                  Вставить в поле
+                </button>
+              </div>
+              <code className="block text-[11px] font-mono truncate text-[#111113] dark:text-white/85">
+                {status.suggestedMiniAppUrl}
+              </code>
+            </div>
           )}
+          {probeNotice && (
+            <p
+              role={probeNotice.reachable ? 'status' : 'alert'}
+              className={`text-xs font-medium leading-relaxed ${
+                probeNotice.reachable
+                  ? 'text-emerald-700 dark:text-emerald-300'
+                  : 'text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {probeNotice.message}
+            </p>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={probingMiniApp}
+              onClick={() => void handleProbeMiniApp()}
+              className="ios-btn mp-btn-secondary inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[44px] text-xs font-semibold rounded-[14px] whitespace-nowrap disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 shrink-0 ${probingMiniApp ? 'animate-spin' : ''}`}
+              />
+              <span>
+                {probingMiniApp ? 'Проверяем...' : 'Проверить HTTPS'}
+              </span>
+            </button>
+            {onOpenMiniApp && (
+              <MagneticActionButton
+                onClick={onOpenMiniApp}
+                className="mp-btn-primary inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold rounded-[14px] whitespace-nowrap"
+              >
+                <Smartphone className="w-4 h-4 shrink-0" />
+                <span>Превью Mini App</span>
+              </MagneticActionButton>
+            )}
+          </div>
         </SpotlightSurface>
 
         <SpotlightSurface className="mp-panel-card p-5 space-y-3">
@@ -694,21 +898,23 @@ export function TextsAndDeploy({
             </li>
           </ol>
           <div className="flex items-center gap-2">
-            <code className="mp-panel-input flex-1 text-xs font-mono px-3 py-2 truncate">
+            <code className="mp-panel-input flex-1 min-h-[44px] flex items-center text-xs font-mono px-3 py-2 truncate">
               {healthUrl}
             </code>
             <button
               type="button"
-              onClick={() => {
-                void navigator.clipboard?.writeText(healthUrl);
-                setCopiedHealth(true);
-                window.setTimeout(() => setCopiedHealth(false), 1500);
-              }}
+              onClick={() =>
+                void copyWithFeedback(
+                  healthUrl,
+                  setCopiedHealth,
+                  'URL /api/health скопирован',
+                )
+              }
               aria-label="Скопировать URL проверки здоровья"
-              className="ios-btn mp-btn-secondary p-2.5 rounded-[12px]"
+              className="ios-btn mp-btn-secondary w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[12px] shrink-0"
             >
               {copiedHealth ? (
-                <Check className="w-4 h-4 text-emerald-500" />
+                <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               ) : (
                 <Copy className="w-4 h-4" />
               )}
@@ -728,7 +934,7 @@ export function TextsAndDeploy({
           <a
             href="/api/bot/export"
             download="packfind-bot.mjs"
-            className="ios-btn mp-btn-secondary inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 min-h-[42px] text-sm font-semibold rounded-[14px] whitespace-nowrap"
+            className="ios-btn mp-btn-secondary inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 min-h-[44px] text-sm font-semibold rounded-[14px] whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             Скачать packfind-bot.mjs

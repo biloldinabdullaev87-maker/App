@@ -72,8 +72,7 @@ export function getRemainingDays(
   return Math.ceil(diff / 86_400_000);
 }
 
-export const DEFAULT_MINI_APP_URL =
-  'https://app-production-b41113bc.up.railway.app';
+export const DEFAULT_MINI_APP_URL = '';
 export const DAILY_CHECKS_LIMIT_FREE = 5;
 export const DAILY_CHECKS_LIMIT_PAID = 25;
 
@@ -132,17 +131,44 @@ export function consumeDailyCheck(
   return info;
 }
 
+export function normalizeMiniAppUrl(rawUrl?: string | null): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return '';
+    }
+    if (
+      (parsed.pathname === '' || parsed.pathname === '/') &&
+      !parsed.searchParams.has('miniapp')
+    ) {
+      parsed.pathname = '/miniapp';
+    } else if (parsed.pathname.length > 1 && parsed.pathname.endsWith('/')) {
+      parsed.pathname = parsed.pathname.replace(/\/+$/, '');
+    }
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+export function isPublicHttpsMiniAppUrl(rawUrl?: string | null): boolean {
+  const normalized = normalizeMiniAppUrl(rawUrl);
+  return normalized.startsWith('https://') && !normalized.includes('://ais-dev-');
+}
+
 export function resolveEffectiveMiniAppUrl(
   inputMiniAppUrl?: string,
   storeMiniAppUrl?: string,
 ): string {
-  if (inputMiniAppUrl && inputMiniAppUrl.startsWith('https://')) {
-    return inputMiniAppUrl;
+  if (isPublicHttpsMiniAppUrl(inputMiniAppUrl)) {
+    return normalizeMiniAppUrl(inputMiniAppUrl);
   }
-  if (storeMiniAppUrl && storeMiniAppUrl.startsWith('https://')) {
-    return storeMiniAppUrl;
+  if (isPublicHttpsMiniAppUrl(storeMiniAppUrl)) {
+    return normalizeMiniAppUrl(storeMiniAppUrl);
   }
-  return DEFAULT_MINI_APP_URL;
+  return '';
 }
 
 export function formatMainMenuText(opts: {
@@ -194,7 +220,9 @@ export function buildMainMenuButtons(
         { text: '💳 Subscribe (Stars / USDT)', callbackData: 'cmd:buy' },
         { text: '🤖 AI Assistant', callbackData: 'cmd:ai_info' },
       ],
-      [{ text: '📱 Open Mini App', webAppUrl: effectiveMiniApp }],
+      ...(effectiveMiniApp
+        ? [[{ text: '📱 Open Mini App', webAppUrl: effectiveMiniApp }]]
+        : []),
       [
         { text: '👤 Profile', callbackData: 'cmd:profile' },
         { text: '🤝 Invite (+3d)', callbackData: 'cmd:ref' },
@@ -222,7 +250,9 @@ export function buildMainMenuButtons(
       { text: '💳 Подписка (Stars / USDT)', callbackData: 'cmd:buy' },
       { text: '🤖 ИИ-помощник', callbackData: 'cmd:ai_info' },
     ],
-    [{ text: '📱 Открыть Mini App', webAppUrl: effectiveMiniApp }],
+    ...(effectiveMiniApp
+      ? [[{ text: '📱 Открыть Mini App', webAppUrl: effectiveMiniApp }]]
+      : []),
     [
       { text: '👤 Профиль', callbackData: 'cmd:profile' },
       { text: '🤝 Друзья (+3 дн.)', callbackData: 'cmd:ref' },
@@ -1235,7 +1265,9 @@ export function processBotInput(
         store,
         actions: [
           makeEditAction(text, [
-            [{ text: '📱 Открыть Mini App', webAppUrl: effMiniApp }],
+            ...(effMiniApp
+              ? [[{ text: '📱 Открыть Mini App', webAppUrl: effMiniApp }]]
+              : []),
             [{ text: '◀️ Главное меню', callbackData: 'cmd:menu' }],
           ]),
         ],
@@ -1679,14 +1711,11 @@ export function processBotInput(
   const [rawCmd, ...restParts] = rawText.split(/\s+/);
   const command = rawCmd.split('@')[0].toLowerCase();
   const argText = restParts.join(' ').trim();
-  const rawMiniAppUrl = (
-    input.miniAppUrl ||
-    store.settings.miniAppUrl ||
-    ''
-  ).trim();
-  const hasPublicMiniAppUrl =
-    rawMiniAppUrl.startsWith('https://') &&
-    !rawMiniAppUrl.includes('://ais-dev-');
+  const effectiveMiniApp = resolveEffectiveMiniAppUrl(
+    input.miniAppUrl,
+    store.settings.miniAppUrl,
+  );
+  const hasPublicMiniAppUrl = Boolean(effectiveMiniApp);
 
   if (command === '/start') {
     let refLinkedBanner = '';
@@ -1724,7 +1753,7 @@ export function processBotInput(
             { text: '🤝 Invite (+3d)', callbackData: 'cmd:ref' },
           ],
           ...(hasPublicMiniAppUrl
-            ? [[{ text: '📱 Open Mini App', webAppUrl: rawMiniAppUrl }]]
+            ? [[{ text: '📱 Open Mini App', webAppUrl: effectiveMiniApp }]]
             : []),
           ...(user.role === 'admin'
             ? [[{ text: '👑 Admin Panel', callbackData: 'cmd:admin' }]]
@@ -1748,7 +1777,7 @@ export function processBotInput(
             { text: '🤝 Друзья (+3 дн.)', callbackData: 'cmd:ref' },
           ],
           ...(hasPublicMiniAppUrl
-            ? [[{ text: '📱 Открыть Mini App', webAppUrl: rawMiniAppUrl }]]
+            ? [[{ text: '📱 Открыть Mini App', webAppUrl: effectiveMiniApp }]]
             : []),
           ...(user.role === 'admin'
             ? [[{ text: '👑 Админ: выдать подписку', callbackData: 'cmd:admin' }]]
@@ -1773,7 +1802,40 @@ export function processBotInput(
   }
 
   if (command === '/app' || command === '/miniapp') {
-    const finalAppUrl = resolveEffectiveMiniAppUrl(rawMiniAppUrl, store.settings.miniAppUrl);
+    if (!effectiveMiniApp) {
+      return {
+        store,
+        actions: [
+          makeMessageAction(
+            user.lang === 'en'
+              ? 'Mini App is currently running on a private dev address (Google sign-in required). Publish the app or set a public HTTPS URL in the control panel («Texts & Deploy»). Meanwhile, all features work directly in chat:'
+              : 'Mini App пока работает на приватном dev-адресе (он просит вход в Google). Нажмите Publish или проверьте публичный HTTPS-адрес в панели («Тексты и запуск»), а пока все функции доступны прямо здесь в чате:',
+            [
+              [
+                {
+                  text: user.lang === 'en' ? '🔎 Find gems' : '🔎 Найти юзы',
+                  callbackData: 'cmd:find',
+                },
+                {
+                  text: user.lang === 'en' ? '🎭 Filters' : '🎭 Фильтры',
+                  callbackData: 'cmd:filters',
+                },
+              ],
+              [
+                {
+                  text: user.lang === 'en' ? '🎯 Sniper' : '🎯 Снайпер',
+                  callbackData: 'cmd:watchlist',
+                },
+                {
+                  text: user.lang === 'en' ? '💳 Subscribe' : '💳 Подписка',
+                  callbackData: 'cmd:buy',
+                },
+              ],
+            ],
+          ),
+        ],
+      };
+    }
     return {
       store,
       actions: [
@@ -1781,7 +1843,7 @@ export function processBotInput(
           user.lang === 'en'
             ? 'Tap below to open the Liquid Glass Mini App:'
             : 'Нажмите кнопку ниже, чтобы открыть Mini App для поиска юзов и управления подпиской:',
-          [[{ text: user.lang === 'en' ? '📱 Open Mini App' : '📱 Открыть Mini App', webAppUrl: finalAppUrl }]],
+          [[{ text: user.lang === 'en' ? '📱 Open Mini App' : '📱 Открыть Mini App', webAppUrl: effectiveMiniApp }]],
         ),
       ],
     };

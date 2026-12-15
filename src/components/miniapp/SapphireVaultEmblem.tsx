@@ -1,64 +1,13 @@
-import {
-  Component,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useReducedMotion } from 'motion/react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-
-function detectSoftwareWebGL(): boolean {
-  if (typeof document === 'undefined') return false;
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
-
-class CanvasErrorBoundary extends Component<
-  { fallback: ReactNode; children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false };
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-  render() {
-    if (this.state.hasError) return this.props.fallback;
-    return this.props.children;
-  }
-}
-
-function StudioEnvironmentSetup() {
-  const { gl, scene } = useThree();
-
-  useEffect(() => {
-    const pmrem = new THREE.PMREMGenerator(gl);
-    const envScene = new RoomEnvironment();
-    const renderTarget = pmrem.fromScene(envScene, 0.04);
-    scene.environment = renderTarget.texture;
-    return () => {
-      scene.environment = null;
-      renderTarget.dispose();
-      pmrem.dispose();
-      envScene.dispose();
-    };
-  }, [gl, scene]);
-
-  return null;
-}
+import {
+  CanvasErrorBoundary,
+  detectSoftwareWebGL,
+  schedulePacedInvalidate,
+  StudioEnvironmentSetup,
+} from './webGlStudioUtils';
 
 /**
  * Multi-part Apple Studio Titanium & Sapphire Crystal 3D Gem Emblem:
@@ -68,8 +17,8 @@ function StudioEnvironmentSetup() {
  * 4. Tilted Meridian Titanium Ring
  * 5. Four Cardinal Titanium Micro-Studs
  *
- * Uses `frameloop="demand"` + `THREE.MathUtils.damp` so it stays at 0% idle CPU
- * and settles smoothly after pointer hover or tap spin impulse.
+ * Uses `frameloop="demand"` + `schedulePacedInvalidate` + `THREE.MathUtils.damp`
+ * for silky continuous rotation on GPUs and non-blocking frame pacing on software WebGL.
  */
 function SapphireGimbalGroup({
   isDark,
@@ -87,19 +36,40 @@ function SapphireGimbalGroup({
   const rootRef = useRef<THREE.Group>(null);
   const innerRingRef = useRef<THREE.Mesh>(null);
   const outerRingRef = useRef<THREE.Mesh>(null);
-  const { invalidate } = useThree();
+  const { gl, invalidate } = useThree();
+  const pendingRef = useRef({ timerId: 0, scheduled: false });
 
   const targetYaw = useRef(0.58);
   const targetPitch = useRef(0.24);
+  const spinVelocity = useRef(0);
   const lastPulse = useRef(spinPulse);
+  const lastClock = useRef<number | null>(null);
 
   useEffect(() => {
     if (spinPulse !== lastPulse.current) {
       lastPulse.current = spinPulse;
-      targetYaw.current += Math.PI * 0.72;
+      spinVelocity.current = Math.min(9.5, spinVelocity.current + 5.2);
       invalidate();
     }
   }, [spinPulse, invalidate]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        lastClock.current = performance.now();
+        invalidate();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (pendingRef.current.timerId) {
+        window.clearTimeout(pendingRef.current.timerId);
+        pendingRef.current.timerId = 0;
+        pendingRef.current.scheduled = false;
+      }
+    };
+  }, [invalidate]);
 
   const cardinalOffsets = useMemo(
     () => [
@@ -111,14 +81,23 @@ function SapphireGimbalGroup({
     [],
   );
 
-  useFrame((_state, delta) => {
+  useFrame(() => {
     const root = rootRef.current;
     if (!root) return;
-    const dt = Math.min(delta, 0.05);
+    const now = performance.now();
+    const rawDt =
+      lastClock.current === null ? 0.016 : (now - lastClock.current) / 1000;
+    lastClock.current = now;
+    const dt = Math.min(Math.max(rawDt, 0.008), 0.12);
+
+    const boost = spinVelocity.current;
+    spinVelocity.current = THREE.MathUtils.damp(boost, 0, 4.4, dt);
+    targetYaw.current += dt * (0.46 + boost * 1.15);
+
     const desiredYaw = targetYaw.current + pointerTarget.current.x * 0.55;
     const desiredPitch = targetPitch.current + pointerTarget.current.y * 0.35;
 
-    root.rotation.y = THREE.MathUtils.damp(root.rotation.y, desiredYaw, 6, dt);
+    root.rotation.y = THREE.MathUtils.damp(root.rotation.y, desiredYaw, 8, dt);
     root.rotation.x = THREE.MathUtils.damp(root.rotation.x, desiredPitch, 6, dt);
 
     if (innerRingRef.current) {
@@ -129,12 +108,7 @@ function SapphireGimbalGroup({
       outerRingRef.current.rotation.y = -root.rotation.y * 0.32;
     }
 
-    const settling =
-      Math.abs(root.rotation.y - desiredYaw) > 0.0015 ||
-      Math.abs(root.rotation.x - desiredPitch) > 0.0015;
-    if (settling) {
-      invalidate();
-    }
+    schedulePacedInvalidate(gl, invalidate, isSoftwareGl, pendingRef.current);
   });
 
   const titaniumColor = isDark ? '#9BA4BA' : '#5E667A';
@@ -282,7 +256,10 @@ export function SapphireVaultEmblem({
 
   if (prefersReduced) {
     return (
-      <div className="w-[108px] h-[108px] sm:w-[120px] sm:h-[120px] shrink-0">
+      <div
+        data-testid="sapphire-vault-3d"
+        className="w-full aspect-square shrink-0"
+      >
         {fallback}
       </div>
     );
@@ -291,6 +268,7 @@ export function SapphireVaultEmblem({
   return (
     <div
       data-testid="sapphire-vault-3d"
+      data-no-swipe="true"
       role="button"
       tabIndex={0}
       aria-label={ariaLabel}
@@ -316,7 +294,7 @@ export function SapphireVaultEmblem({
         pointerTarget.current = { x: 0, y: 0 };
         invalidateFn.current?.();
       }}
-      className={`relative w-[108px] h-[108px] sm:w-[120px] sm:h-[120px] rounded-[22px] shrink-0 cursor-pointer select-none overflow-hidden focus-visible:outline-2 focus-visible:outline-[#536DFF]/70 ${
+      className={`relative w-full aspect-square rounded-[20px] shrink-0 cursor-pointer select-none touch-none overflow-hidden focus-visible:outline-2 focus-visible:outline-[#536DFF]/70 ${
         isDark ? 'lg-titanium-dark' : 'lg-titanium-light'
       }`}
     >

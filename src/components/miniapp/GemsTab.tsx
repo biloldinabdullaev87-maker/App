@@ -32,6 +32,7 @@ interface GemsTabProps {
   copy: ReturnType<typeof getMiniAppCopy>;
   tokens: MiniAppThemeTokens;
   copiedGem: string | null;
+  pendingActions?: Set<string>;
   onSave: (username: string) => void;
   onCopy: (username: string) => void;
   onSkip: (username: string) => void;
@@ -45,6 +46,7 @@ export function GemsTab({
   copy,
   tokens,
   copiedGem,
+  pendingActions,
   onSave,
   onCopy,
   onSkip,
@@ -61,7 +63,8 @@ export function GemsTab({
     primaryBtnCls,
     subBtnCls,
     dangerBtnCls,
-    accentHex,
+    accentTextCls,
+    positiveTextCls,
   } = tokens;
 
   const trackerItems = state.fragmentTracker || [];
@@ -94,7 +97,7 @@ export function GemsTab({
                 triggerTelegramHaptic('selection');
                 setSortBy(next);
               }}
-              itemClassName="px-3 min-h-[34px] text-[11px]"
+              itemClassName="px-3 min-h-[40px] text-[11px]"
               items={[
                 { id: 'ton', label: copy.sortTon },
                 { id: 'recent', label: copy.sortRecent },
@@ -106,7 +109,7 @@ export function GemsTab({
           <a
             href="/api/export/pack"
             download="gems-pack.txt"
-            className={`ios-pill ios-btn inline-flex items-center gap-1.5 px-3.5 min-h-[38px] text-xs font-semibold ${subBtnCls}`}
+            className={`ios-pill ios-btn inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold ${subBtnCls}`}
           >
             <Download className="w-3.5 h-3.5" />
             {copy.exportPack}
@@ -130,6 +133,11 @@ export function GemsTab({
               (t) =>
                 t.username === gem.username ||
                 t.similarHandles.includes(gem.username),
+            );
+            const itemBusy = Boolean(
+              pendingActions?.has(`save:${gem.username}`) ||
+                pendingActions?.has(`skip:${gem.username}`) ||
+                pendingActions?.has(`lock:${gem.username}`),
             );
             return (
               <StaggerItem key={gem.username}>
@@ -159,12 +167,10 @@ export function GemsTab({
                         tracker: matchedTracker || null,
                       });
                     }}
-                    className="w-full text-left space-y-2"
+                    className="w-full text-left space-y-2 min-h-[44px]"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`text-[10px] font-mono font-bold uppercase tracking-[0.14em] ${rarity.colorCls}`}
-                      >
+                      <span className={`text-[11px] font-semibold ${rarity.colorCls}`}>
                         {rarity.label}
                       </span>
                       <span
@@ -191,8 +197,9 @@ export function GemsTab({
                   <div className="flex items-center justify-between gap-1.5 pt-0.5">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <MagneticActionButton
+                        disabled={itemBusy}
                         onClick={() => onSave(gem.username)}
-                        className={`inline-flex items-center gap-1.5 px-3.5 min-h-[40px] text-xs font-semibold ${primaryBtnCls}`}
+                        className={`inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold disabled:opacity-50 ${primaryBtnCls}`}
                       >
                         <Bookmark className="w-3.5 h-3.5" />
                         {copy.saveBtn}
@@ -201,12 +208,12 @@ export function GemsTab({
                         type="button"
                         aria-label={`${copy.copyBtn} @${gem.username}`}
                         onClick={() => onCopy(gem.username)}
-                        className={`ios-btn inline-flex items-center justify-center w-10 h-10 ${subBtnCls}`}
+                        className={`ios-btn inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] ${subBtnCls}`}
                       >
                         {copiedGem === gem.username ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <Check className={`w-4 h-4 ${positiveTextCls}`} />
                         ) : (
-                          <Copy className="w-3.5 h-3.5" />
+                          <Copy className="w-4 h-4" />
                         )}
                       </button>
                       <button
@@ -220,23 +227,26 @@ export function GemsTab({
                           });
                         }}
                         aria-label={copy.storiesBtn}
-                        className={`ios-btn inline-flex items-center justify-center w-10 h-10 ${subBtnCls}`}
+                        className={`ios-btn inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] ${subBtnCls}`}
                       >
-                        <Sparkles className="w-3.5 h-3.5" />
+                        <Sparkles className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
+                        disabled={itemBusy}
                         onClick={() => onSkip(gem.username)}
-                        className={`ios-btn px-2.5 min-h-[40px] text-xs font-semibold ${subBtnCls}`}
+                        className={`ios-btn px-3 min-h-[44px] text-xs font-semibold disabled:opacity-50 ${subBtnCls}`}
                       >
                         {copy.hideBtn}
                       </button>
                       <button
                         type="button"
+                        disabled={itemBusy}
                         onClick={() => onLock(gem.username)}
-                        className={`ios-btn inline-flex items-center gap-1 px-2.5 min-h-[40px] text-xs font-semibold ${dangerBtnCls}`}
+                        aria-label={copy.lockTgBtn}
+                        className={`ios-btn inline-flex items-center gap-1 px-3 min-h-[44px] text-xs font-semibold disabled:opacity-50 ${dangerBtnCls}`}
                       >
-                        <Ban className="w-3 h-3" />
+                        <Ban className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">{copy.lockTgBtn}</span>
                       </button>
                     </div>
@@ -255,8 +265,7 @@ export function GemsTab({
                         });
                       }}
                       aria-label={`${copy.detailsBtn} @${gem.username}`}
-                      className="shrink-0 inline-flex items-center gap-0.5 text-xs font-semibold px-2 min-h-[40px] whitespace-nowrap"
-                      style={{ color: accentHex }}
+                      className={`ios-btn shrink-0 inline-flex items-center gap-0.5 text-xs font-semibold px-2.5 min-h-[44px] whitespace-nowrap ${accentTextCls}`}
                     >
                       {copy.detailsBtn}
                       <ChevronRight className="w-3.5 h-3.5" />

@@ -21,6 +21,7 @@ import {
   SpotlightSurface,
   StaggerGroup,
   StaggerItem,
+  useGlassPerformanceTier,
 } from '../ui/motionPrimitives';
 import { triggerTelegramHaptic } from './telegramSdk';
 
@@ -36,6 +37,7 @@ export {
   StaggerGroup,
   StaggerItem,
   triggerTelegramHaptic,
+  useGlassPerformanceTier,
 };
 
 export const IOS_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -94,10 +96,10 @@ export function CinematicCard({
             {glow && (
               <div
                 aria-hidden="true"
-                className={`pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full blur-3xl ${
+                className={`pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full ${
                   isDark
-                    ? 'opacity-35 bg-[radial-gradient(ellipse_at_center,_#536DFF_0%,_#7965FF_45%,_transparent_75%)]'
-                    : 'opacity-22 bg-[radial-gradient(ellipse_at_center,_#536DFF_0%,_#7965FF_45%,_transparent_75%)]'
+                    ? 'opacity-40 bg-[radial-gradient(ellipse_at_center,_rgba(83,109,255,0.45)_0%,_rgba(121,101,255,0.22)_45%,_transparent_72%)]'
+                    : 'opacity-30 bg-[radial-gradient(ellipse_at_center,_rgba(83,109,255,0.28)_0%,_rgba(121,101,255,0.14)_45%,_transparent_72%)]'
                 }`}
               />
             )}
@@ -141,7 +143,7 @@ export function LiquidAccessRing({
     <button
       type="button"
       onClick={onClick}
-      className={`ios-btn relative w-[124px] h-[124px] rounded-[24px] p-2.5 flex flex-col items-center justify-center shrink-0 transition-transform hover:scale-[1.02] ${
+      className={`ios-btn relative w-full aspect-square rounded-[20px] p-1.5 sm:p-2 flex flex-col items-center justify-center shrink-0 transition-transform hover:scale-[1.02] ${
         isDark ? 'lg-titanium-dark' : 'lg-titanium-light'
       }`}
     >
@@ -149,7 +151,7 @@ export function LiquidAccessRing({
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
-        className="-rotate-90 block"
+        className="-rotate-90 block w-full h-full"
         aria-hidden="true"
       >
         <defs>
@@ -180,13 +182,13 @@ export function LiquidAccessRing({
           transition={{ duration: 0.75, ease: IOS_EASE }}
         />
       </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center px-2 text-center pointer-events-none">
-        <span className="ios-title text-sm font-bold leading-none tabular-nums truncate max-w-[82px]">
+      <div className="absolute inset-0 flex flex-col items-center justify-center px-1.5 text-center pointer-events-none">
+        <span className="ios-title text-xs sm:text-sm font-bold leading-none tabular-nums truncate max-w-[74px]">
           {valueLabel}
         </span>
         <span
-          className={`text-[10px] font-medium mt-1 leading-tight truncate max-w-[82px] ${
-            isDark ? 'text-white/55' : 'text-black/55'
+          className={`text-[9px] sm:text-[10px] font-medium mt-0.5 sm:mt-1 leading-tight truncate max-w-[74px] ${
+            isDark ? 'text-white/60' : 'text-black/60'
           }`}
         >
           {caption}
@@ -225,14 +227,14 @@ export function ExpandableSection({
           triggerTelegramHaptic('light');
           setOpen((v) => !v);
         }}
-        className="w-full min-h-[52px] px-4 py-3.5 flex items-center justify-between gap-3 text-left"
+        className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 text-left"
       >
         <div className="min-w-0">
           <div className="ios-title text-sm font-semibold truncate">{title}</div>
           {summary && (
             <div
               className={`text-xs mt-0.5 truncate ${
-                isDark ? 'text-white/60' : 'text-black/55'
+                isDark ? 'text-white/62' : 'text-black/60'
               }`}
             >
               {summary}
@@ -242,7 +244,7 @@ export function ExpandableSection({
         <motion.span
           animate={{ rotate: open ? 180 : 0 }}
           transition={prefersReduced ? { duration: 0 } : { duration: 0.24, ease: IOS_EASE }}
-          className={`shrink-0 w-8 h-8 rounded-full inline-flex items-center justify-center border ${
+          className={`shrink-0 w-9 h-9 rounded-full inline-flex items-center justify-center border ${
             isDark
               ? 'bg-white/[0.08] border-white/[0.14] text-white/85'
               : 'bg-black/[0.05] border-black/[0.08] text-black/75'
@@ -258,7 +260,7 @@ export function ExpandableSection({
             initial={prefersReduced ? { opacity: 1 } : { height: 0, opacity: 0 }}
             animate={prefersReduced ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
             exit={prefersReduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
-            transition={{ duration: 0.28, ease: IOS_EASE }}
+            transition={{ duration: 0.26, ease: IOS_EASE }}
             className="overflow-hidden"
           >
             <div
@@ -301,7 +303,7 @@ export function AnimatedCounter({
     const diff = value - startVal;
     if (diff === 0) return;
 
-    const duration = 420;
+    const duration = 380;
     const start = performance.now();
     let raf = 0;
 
@@ -329,33 +331,81 @@ export function AnimatedCounter({
   );
 }
 
+/**
+ * Content-shaped Liquid Glass skeleton loader (prevents layout shifts during initial load or search scans).
+ */
 export function LiquidSkeleton({
   isDark,
   rows = 3,
+  variant = 'cards',
 }: {
   isDark: boolean;
   rows?: number;
+  variant?: 'cards' | 'hero' | 'list';
 }) {
   const blockCls = isDark
     ? 'bg-white/12 ios-shimmer'
     : 'bg-black/[0.08] ios-shimmer';
+  const cardCls = isDark ? 'ios-card-dark' : 'ios-card-light';
+
+  if (variant === 'hero') {
+    return (
+      <div className="space-y-4" aria-busy="true" aria-label="Loading dashboard">
+        <div className={`p-5 sm:p-7 ${cardCls} grid grid-cols-1 lg:grid-cols-12 gap-5 items-center`}>
+          <div className="lg:col-span-6 space-y-3.5">
+            <div className={`h-3.5 w-32 rounded-full ${blockCls}`} />
+            <div className={`h-11 w-48 rounded-[14px] ${blockCls}`} />
+            <div className={`h-3.5 w-56 rounded-full ${blockCls}`} />
+            <div className="flex gap-2.5 pt-2">
+              <div className={`h-12 flex-1 rounded-[16px] ${blockCls}`} />
+              <div className={`h-12 w-28 rounded-[16px] ${blockCls}`} />
+            </div>
+          </div>
+          <div className={`lg:col-span-6 p-3.5 sm:p-4 rounded-[20px] flex flex-col gap-3.5 ${isDark ? 'lg-titanium-dark' : 'lg-titanium-light'}`}>
+            <div className="grid grid-cols-3 gap-2.5 sm:gap-3 w-full">
+              <div className={`w-full aspect-square rounded-[20px] ${blockCls}`} />
+              <div className={`w-full aspect-square rounded-[20px] ${blockCls}`} />
+              <div className={`w-full aspect-square rounded-[20px] ${blockCls}`} />
+            </div>
+            <div className="w-full space-y-2.5">
+              <div className={`h-4 w-full rounded-full ${blockCls}`} />
+              <div className={`h-4 w-5/6 rounded-full ${blockCls}`} />
+              <div className={`h-4 w-2/3 rounded-full ${blockCls}`} />
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {Array.from({ length: 3 }).map((_, idx) => (
+            <div key={idx} className={`p-4 min-h-[82px] ${cardCls} flex items-center justify-between gap-3`}>
+              <div className="space-y-2 flex-1">
+                <div className={`h-3 w-20 rounded-full ${blockCls}`} />
+                <div className={`h-4 w-28 rounded-full ${blockCls}`} />
+                <div className={`h-3 w-16 rounded-full ${blockCls}`} />
+              </div>
+              <div className={`w-10 h-10 rounded-[14px] shrink-0 ${blockCls}`} />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3" aria-busy="true" aria-label="Loading">
       {Array.from({ length: rows }).map((_, i) => (
-        <div
-          key={i}
-          className={`p-4 space-y-3 ${isDark ? 'ios-card-dark' : 'ios-card-light'}`}
-        >
+        <div key={i} className={`p-4 space-y-3 ${cardCls}`}>
           <div className="flex items-center justify-between gap-3">
             <div className={`h-4 w-28 rounded-full ${blockCls}`} />
             <div className={`h-5 w-16 rounded-full ${blockCls}`} />
           </div>
           <div className={`h-3 w-3/4 rounded-full ${blockCls}`} />
-          <div className="flex gap-2">
-            <div className={`h-9 flex-1 rounded-[14px] ${blockCls}`} />
-            <div className={`h-9 w-24 rounded-[14px] ${blockCls}`} />
-          </div>
+          {variant !== 'list' && (
+            <div className="flex gap-2">
+              <div className={`h-11 flex-1 rounded-[14px] ${blockCls}`} />
+              <div className={`h-11 w-24 rounded-[14px] ${blockCls}`} />
+            </div>
+          )}
         </div>
       ))}
     </div>
@@ -415,8 +465,8 @@ export function BottomSheet({
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
-                  transition={{ duration: 0.22, ease: IOS_EASE }}
-                  className="fixed inset-0 bg-black/58 backdrop-blur-lg"
+                  transition={{ duration: 0.20, ease: IOS_EASE }}
+                  className="fixed inset-0 bg-black/58 backdrop-blur-md"
                 />
               </Dialog.Overlay>
 
@@ -435,11 +485,11 @@ export function BottomSheet({
                   exit={
                     prefersReduced ? { opacity: 0 } : { y: '100%', opacity: 0.9 }
                   }
-                  transition={{ duration: 0.34, ease: IOS_EASE }}
-                  className={`relative z-10 w-full max-w-lg max-h-[88dvh] flex flex-col rounded-t-[32px] sm:rounded-[32px] shadow-[0_32px_90px_rgba(0,0,0,0.65)] border overflow-hidden focus:outline-none ${
+                  transition={{ duration: 0.32, ease: IOS_EASE }}
+                  className={`relative z-10 w-full max-w-lg max-h-[88dvh] flex flex-col rounded-t-[30px] sm:rounded-[30px] shadow-[0_28px_80px_rgba(0,0,0,0.62)] border overflow-hidden focus:outline-none ${
                     isDark
-                      ? 'bg-[#121420]/82 text-white border-white/[0.18] backdrop-blur-[44px] saturate-[215%]'
-                      : 'bg-white/86 text-[#111113] border-white/88 backdrop-blur-[44px] saturate-[210%]'
+                      ? 'bg-[#121420]/86 text-white border-white/[0.18] backdrop-blur-[32px] saturate-[195%]'
+                      : 'bg-white/90 text-[#111113] border-white/90 backdrop-blur-[32px] saturate-[190%]'
                   }`}
                 >
                   {/* Optical upper specular arc */}
@@ -461,7 +511,7 @@ export function BottomSheet({
                         {subtitle ? (
                           <Dialog.Description
                             className={`text-xs mt-0.5 ${
-                              isDark ? 'text-white/60' : 'text-black/55'
+                              isDark ? 'text-white/62' : 'text-black/60'
                             }`}
                           >
                             {subtitle}
@@ -606,8 +656,8 @@ export function useKeynoteHeroTimeline(containerRef: RefObject<HTMLElement | nul
           {
             opacity: 1,
             y: 0,
-            duration: 0.42,
-            stagger: 0.06,
+            duration: 0.40,
+            stagger: 0.055,
             ease: 'power3.out',
             clearProps: 'transform,opacity',
           },

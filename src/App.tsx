@@ -1,4 +1,11 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Database,
@@ -11,7 +18,12 @@ import {
   Sun,
   Users,
 } from 'lucide-react';
-import { fetchBotState, type TelegramStatus } from './api';
+import {
+  extractApiErrorMessage,
+  fetchBotState,
+  isAbortError,
+  type TelegramStatus,
+} from './api';
 import type { BotStoreData } from './bot/types';
 import { MiniAppView } from './components/MiniAppView';
 import { OverviewAndSimulator } from './components/OverviewAndSimulator';
@@ -26,14 +38,19 @@ import {
   MP_SPRING,
   MagneticActionButton,
   SpotlightSurface,
+  useGlassPerformanceTier,
 } from './components/ui/motionPrimitives';
 import {
   SmoothScrollProvider,
   useSmoothScroll,
 } from './components/ui/SmoothScrollProvider';
+import { useToast } from './components/ui/ToastProvider';
+import { formatTabHash, parseTabFromHash } from './utils/reliability';
+import { useViewportKeyboard } from './utils/useViewportKeyboard';
 
 type TabId = 'overview' | 'pack' | 'tariffs' | 'users' | 'settings';
 
+const PANEL_TABS: readonly TabId[] = ['overview', 'pack', 'tariffs', 'users', 'settings'];
 const THEME_STORAGE_KEY = 'gem_hunter_miniapp_theme';
 
 const NAV_ITEMS: {
@@ -60,12 +77,17 @@ function checkIsMiniAppUrl(): boolean {
 
 export default function App() {
   const [isMiniApp, setIsMiniApp] = useState<boolean>(checkIsMiniAppUrl);
-  const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [activeTab, setActiveTabState] = useState<TabId>(() => {
+    if (typeof window === 'undefined') return 'overview';
+    return parseTabFromHash(window.location.hash, PANEL_TABS, 'panel') || 'overview';
+  });
   const [store, setStore] = useState<BotStoreData | null>(null);
   const [status, setStatus] = useState<TelegramStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const prefersReduced = useReducedMotion();
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     if (typeof window !== 'undefined') {
@@ -90,42 +112,78 @@ export default function App() {
     }
   }, [theme, isDark]);
 
+  const setActiveTab = useCallback((nextTab: TabId, syncHistory = true) => {
+    setActiveTabState((prev) => {
+      if (prev === nextTab) return prev;
+      if (syncHistory && typeof window !== 'undefined') {
+        try {
+          window.history.pushState(
+            { panelTab: nextTab },
+            '',
+            formatTabHash(nextTab, 'panel'),
+          );
+        } catch {
+          // ignore restricted history
+        }
+      }
+      return nextTab;
+    });
+  }, []);
+
   useEffect(() => {
-    const onPop = () => setIsMiniApp(checkIsMiniAppUrl());
+    const onPop = (ev: PopStateEvent) => {
+      const nextMini = checkIsMiniAppUrl();
+      setIsMiniApp(nextMini);
+      if (!nextMini) {
+        const fromState = (ev.state as { panelTab?: TabId } | null)?.panelTab;
+        const fromHash = parseTabFromHash(window.location.hash, PANEL_TABS, 'panel');
+        setActiveTabState(fromState || fromHash || 'overview');
+      }
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const openMiniApp = () => {
-    window.history.pushState(null, '', '/?miniapp=1');
-    setIsMiniApp(true);
-  };
+  const loadData = useCallback(async (force = false) => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
 
-  const exitMiniApp = () => {
-    window.history.pushState(null, '', '/');
-    setIsMiniApp(false);
-    void loadData();
-  };
-
-  const loadData = async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchBotState();
+      const res = await fetchBotState({ force, signal: controller.signal });
+      if (seq !== loadSeqRef.current) return;
       setStore(res.store);
       setStatus(res.status);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Не удалось загрузить данные бота',
-      );
+      if (isAbortError(err) || seq !== loadSeqRef.current) return;
+      setError(extractApiErrorMessage(err, 'Не удалось загрузить данные бота'));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
     void loadData();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
+  }, [loadData]);
+
+  const openMiniApp = useCallback(() => {
+    window.history.pushState(null, '', '/?miniapp=1');
+    setIsMiniApp(true);
   }, []);
+
+  const exitMiniApp = useCallback(() => {
+    window.history.pushState(null, '', `/${formatTabHash(activeTab, 'panel')}`);
+    setIsMiniApp(false);
+    void loadData(true);
+  }, [activeTab, loadData]);
 
   if (isMiniApp) {
     return (
@@ -191,20 +249,66 @@ function ControlPanelShell({
   setStatus: (status: TelegramStatus) => void;
   loading: boolean;
   error: string | null;
-  loadData: () => Promise<void>;
+  loadData: (force?: boolean) => Promise<void>;
   openMiniApp: () => void;
   currentTabTitle: string;
   prefersReduced: boolean | null;
 }) {
-  const { scrollToTop } = useSmoothScroll();
+  const { getScrollY, scrollToY } = useSmoothScroll();
+  const { isLite } = useGlassPerformanceTier();
+  const { showToast } = useToast();
+  const { keyboardOpen, isOnline } = useViewportKeyboard();
+  const scrollPositionsRef = useRef<Partial<Record<TabId, number>>>({});
+  const prevTabRef = useRef<TabId>(activeTab);
+  const wasOfflineRef = useRef(false);
+
+  const handleSelectTab = useCallback(
+    (nextTab: TabId) => {
+      if (nextTab === activeTab) return;
+      scrollPositionsRef.current[activeTab] = getScrollY();
+      setActiveTab(nextTab);
+    },
+    [activeTab, getScrollY, setActiveTab],
+  );
+
+  useEffect(() => {
+    if (prevTabRef.current !== activeTab) {
+      prevTabRef.current = activeTab;
+      const savedY = scrollPositionsRef.current[activeTab] ?? 0;
+      const raf = window.requestAnimationFrame(() => {
+        scrollToY(savedY, true);
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [activeTab, scrollToY]);
+
+  useEffect(() => {
+    if (!isOnline) {
+      wasOfflineRef.current = true;
+      showToast('Соединение потеряно. Ждём восстановления сети…', {
+        kind: 'info',
+        id: 'panel-offline',
+        durationMs: 6000,
+      });
+    } else if (wasOfflineRef.current) {
+      wasOfflineRef.current = false;
+      showToast('Подключение восстановлено, синхронизируем данные…', {
+        kind: 'success',
+        id: 'panel-online',
+      });
+      void loadData(true);
+    }
+  }, [isOnline, loadData, showToast]);
 
   return (
     <div
       data-theme={theme}
-      className="min-h-screen bg-[#EEF1F8] dark:bg-[#05060B] text-[#111113] dark:text-[#F5F5F7] flex flex-col lg:flex-row overflow-x-hidden relative"
+      className={`min-h-screen bg-[#EEF1F8] dark:bg-[#05060B] text-[#111113] dark:text-[#F5F5F7] flex flex-col lg:flex-row overflow-x-hidden relative ${
+        isLite ? 'lg-perf-lite' : ''
+      }`}
     >
       <LiquidGlassFilterDefs />
-      <LiquidAmbientCanvas isDark={isDark} />
+      <LiquidAmbientCanvas isDark={isDark} lite={isLite} />
 
       {/* Desktop Translucent Liquid Glass Sidebar (256px) */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col relative z-20 border-r border-black/[0.07] dark:border-white/[0.12] bg-white/55 dark:bg-[#121422]/52 backdrop-blur-[38px] saturate-[200%]">
@@ -222,8 +326,9 @@ function ControlPanelShell({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`relative w-full flex items-center gap-3 px-3.5 min-h-[42px] text-sm font-medium rounded-[14px] transition-colors whitespace-nowrap ${
+                aria-current={active ? 'page' : undefined}
+                onClick={() => handleSelectTab(item.id)}
+                className={`relative w-full flex items-center gap-3 px-3.5 min-h-[44px] text-sm font-medium rounded-[14px] transition-colors whitespace-nowrap ${
                   active
                     ? 'text-white'
                     : 'text-[#6E6E73] dark:text-white/60 hover:text-[#111113] dark:hover:text-white'
@@ -287,7 +392,7 @@ function ControlPanelShell({
               data-testid="panel-theme-toggle"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               aria-label={isDark ? 'Светлая тема' : 'Тёмная тема'}
-              className="ios-btn mp-btn-secondary inline-flex items-center justify-center w-10 h-10 sm:w-auto sm:px-3 gap-1.5 text-xs font-semibold rounded-[14px]"
+              className="ios-btn mp-btn-secondary inline-flex items-center justify-center w-11 h-11 min-h-[44px] sm:w-auto sm:px-3.5 gap-1.5 text-xs font-semibold rounded-[14px]"
             >
               {isDark ? (
                 <Sun className="w-4 h-4 text-[#F5D98C]" />
@@ -301,7 +406,7 @@ function ControlPanelShell({
 
             <MagneticActionButton
               onClick={openMiniApp}
-              className="mp-btn-secondary inline-flex items-center justify-center gap-1.5 px-3 min-h-[40px] text-xs font-semibold rounded-[14px] whitespace-nowrap shrink-0"
+              className="mp-btn-secondary inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold rounded-[14px] whitespace-nowrap shrink-0"
             >
               <Smartphone className="w-3.5 h-3.5 text-[#536DFF]" />
               Mini App
@@ -311,7 +416,7 @@ function ControlPanelShell({
               href="/api/bot/export"
               download="packfind-bot.mjs"
               aria-label="Скачать код бота"
-              className="ios-btn mp-btn-primary inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 min-h-[40px] text-xs font-semibold rounded-[14px] whitespace-nowrap shrink-0"
+              className="ios-btn mp-btn-primary inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold rounded-[14px] whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Скачать код бота</span>
@@ -337,8 +442,8 @@ function ControlPanelShell({
               </span>
               <button
                 type="button"
-                onClick={() => void loadData()}
-                className="ios-btn mp-btn-primary px-4 min-h-[40px] text-xs font-semibold whitespace-nowrap"
+                onClick={() => void loadData(true)}
+                className="ios-btn mp-btn-primary px-4 min-h-[44px] text-xs font-semibold whitespace-nowrap"
               >
                 Повторить
               </button>
@@ -348,23 +453,23 @@ function ControlPanelShell({
               <motion.div
                 key={activeTab}
                 initial={
-                  prefersReduced
+                  prefersReduced || isLite
                     ? { opacity: 0 }
-                    : { opacity: 0, y: 8, filter: 'blur(4px)' }
+                    : { opacity: 0, y: 8 }
                 }
                 animate={
-                  prefersReduced
+                  prefersReduced || isLite
                     ? { opacity: 1 }
-                    : { opacity: 1, y: 0, filter: 'blur(0px)' }
+                    : { opacity: 1, y: 0 }
                 }
-                exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
-                transition={{ duration: 0.24, ease: MP_EASE }}
+                exit={prefersReduced || isLite ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                transition={{ duration: 0.22, ease: MP_EASE }}
               >
                 {activeTab === 'overview' && (
                   <OverviewAndSimulator
                     store={store}
                     onStoreUpdate={setStore}
-                    onNavigateTab={setActiveTab}
+                    onNavigateTab={handleSelectTab}
                     onOpenMiniApp={openMiniApp}
                   />
                 )}
@@ -393,12 +498,13 @@ function ControlPanelShell({
       </div>
 
       {/* Mobile Floating Dock Tab Bar (< lg) */}
+      {!keyboardOpen && (
       <nav
         aria-label="Мобильное меню"
         className="lg:hidden fixed bottom-2.5 inset-x-0 z-40 px-3 pb-safe pointer-events-none"
       >
         <div
-          className={`pointer-events-auto max-w-md mx-auto h-[50px] sm:h-[56px] p-1 grid grid-cols-5 gap-0.5 ${
+          className={`pointer-events-auto max-w-md mx-auto h-[54px] sm:h-[58px] p-1 grid grid-cols-5 gap-0.5 ${
             isDark ? 'ios-glass-bar-dark' : 'ios-glass-bar-light'
           }`}
         >
@@ -411,10 +517,7 @@ function ControlPanelShell({
                 type="button"
                 aria-label={item.label}
                 aria-current={active ? 'page' : undefined}
-                onClick={() => {
-                  setActiveTab(item.id);
-                  scrollToTop();
-                }}
+                onClick={() => handleSelectTab(item.id)}
                 className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-[999px] transition-colors ${
                   active
                     ? isDark
@@ -449,6 +552,7 @@ function ControlPanelShell({
           })}
         </div>
       </nav>
+      )}
     </div>
   );
 }

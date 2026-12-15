@@ -11,12 +11,20 @@ import type Lenis from 'lenis';
 
 interface SmoothScrollContextValue {
   scrollToTop: (immediate?: boolean) => void;
+  getScrollY: () => number;
+  scrollToY: (y: number, immediate?: boolean) => void;
 }
 
 const SmoothScrollCtx = createContext<SmoothScrollContextValue>({
   scrollToTop: () => {
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  },
+  getScrollY: () => (typeof window !== 'undefined' ? window.scrollY : 0),
+  scrollToY: (y: number, immediate = true) => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: Math.max(0, y), behavior: immediate ? 'auto' : 'smooth' });
     }
   },
 });
@@ -43,19 +51,34 @@ function LenisController({
     }
   }, [lenis, locked]);
 
-  const scrollToTop = useCallback(
-    (immediate = false) => {
+  const getScrollY = useCallback(() => {
+    if (lenis && typeof lenis.scroll === 'number') {
+      return lenis.scroll;
+    }
+    return typeof window !== 'undefined' ? window.scrollY : 0;
+  }, [lenis]);
+
+  const scrollToY = useCallback(
+    (y: number, immediate = true) => {
+      const target = Math.max(0, Math.round(y));
       if (lenis) {
-        lenis.scrollTo(0, { immediate });
+        lenis.scrollTo(target, { immediate });
       } else if (typeof window !== 'undefined') {
-        window.scrollTo({ top: 0, behavior: immediate ? 'auto' : 'smooth' });
+        window.scrollTo({ top: target, behavior: immediate ? 'auto' : 'smooth' });
       }
     },
     [lenis],
   );
 
+  const scrollToTop = useCallback(
+    (immediate = false) => {
+      scrollToY(0, immediate);
+    },
+    [scrollToY],
+  );
+
   return (
-    <SmoothScrollCtx.Provider value={{ scrollToTop }}>
+    <SmoothScrollCtx.Provider value={{ scrollToTop, getScrollY, scrollToY }}>
       {children}
     </SmoothScrollCtx.Provider>
   );
@@ -91,8 +114,12 @@ export function SmoothScrollProvider({
     return (
       <SmoothScrollCtx.Provider
         value={{
-          scrollToTop: (immediate = false) => {
-            window.scrollTo({ top: 0, behavior: immediate ? 'auto' : 'auto' });
+          scrollToTop: () => {
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          },
+          getScrollY: () => window.scrollY,
+          scrollToY: (y: number) => {
+            window.scrollTo({ top: Math.max(0, Math.round(y)), behavior: 'auto' });
           },
         }}
       >
